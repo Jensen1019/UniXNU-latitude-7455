@@ -1,0 +1,557 @@
+// SPDX-License-Identifier: MIT
+#include "YogaUsbTransport.h"
+#include "usb_msc.h"
+#include "YogaReadCache.h"
+
+#include <IOKit/IOBufferMemoryDescriptor.h>
+#include <IOKit/IODeviceMemory.h>
+#include <IOKit/IOLib.h>
+#include <kern/task.h>
+#include <pexpert/pexpert.h>
+
+extern "C" void yoga_bootlog_start(void);
+extern "C" void yoga_display_report(void) __attribute__((weak));
+extern "C" void yoga_gpu_power_report(void);
+extern "C" void yoga_gpu_cx_probe(void);
+
+namespace {
+constexpr IOPhysicalAddress kRightXhciBase = 0x0a000000;
+constexpr IOByteCount kRightXhciBytes = 0x8000;
+constexpr IOByteCount kArenaBytes = 1024 * 1024;
+constexpr uint32_t kSectorsPerBlock = 4096 / YOGA_USB_SECTOR_BYTES;
+
+yoga_usb_msc storage;
+IOBufferMemoryDescriptor *arena;
+IOMemoryMap *registers;
+IOLock *ioLock;
+uint64_t firstSector;
+uint64_t endSector;
+bool storageReady;
+bool busy;
+uint64_t logSector;
+uint32_t logBlocks;
+YogaReadCache readCache;
+static_assert(YOGA_USB_READ_BYTES == 16 * 4096, "cache transport chunk");
+uint64_t readCount, readBytes, readTime, readWait, readErrors;
+
+bool claimBus()
+{
+    return !__atomic_exchange_n(&busy, true, __ATOMIC_ACQUIRE);
+}
+
+// Normal I/O holds ioLock. Only the nonblocking panic snapshot can still
+// own the DMA buffer, and that path never waits for ioLock.
+bool claimNormalBus()
+{
+    for (unsigned ms = 0; ms < 1500; ++ms) {
+        if (claimBus()) return true;
+        IOSleep(1);
+    }
+    return claimBus();
+}
+
+void releaseBus()
+{
+    __atomic_store_n(&busy, false, __ATOMIC_RELEASE);
+}
+}
+
+extern "C" uint32_t xhci_rd32(uintptr_t address)
+{
+    return *reinterpret_cast<volatile uint32_t *>(address);
+}
+
+extern "C" void xhci_wr32(uintptr_t address, uint32_t value)
+{
+    *reinterpret_cast<volatile uint32_t *>(address) = value;
+}
+
+extern "C" uint64_t xhci_rd64(uintptr_t address)
+{
+    return *reinterpret_cast<volatile uint64_t *>(address);
+}
+
+extern "C" void xhci_wr64(uintptr_t address, uint64_t value)
+{
+    *reinterpret_cast<volatile uint64_t *>(address) = value;
+}
+
+extern "C" void xhci_delay_us(uint64_t us)
+{
+    if (us >= 1000) {
+        IOSleep(static_cast<unsigned>(us / 1000));
+        us %= 1000;
+    }
+    if (us) IODelay(static_cast<unsigned>(us));
+}
+
+extern "C" uint64_t xhci_now_us(void)
+{
+    uint64_t ticks;
+    asm volatile("mrs %0, cntvct_el0" : "=r"(ticks));
+    // Hamoa's 19.2 MHz architectural counter, independent of the CPU clock.
+    return (ticks / 96) * 5 + (ticks % 96) * 5 / 96;
+}
+
+bool yogaUsbStart(const char **reason)
+{
+    if (storageReady) return true;
+    uint64_t sectors = 0;
+    if (!PE_parse_boot_argn("yoga-usb-root-lba", &firstSector, sizeof(firstSector)) ||
+        !PE_parse_boot_argn("yoga-usb-root-sectors", &sectors, sizeof(sectors)) ||
+        !firstSector || !sectors || (firstSector | sectors) % kSectorsPerBlock ||
+        firstSector > UINT32_MAX || sectors > UINT32_MAX - firstSector) {
+        *reason = "Yoga USB root extent missing or unaligned";
+        return false;
+    }
+    endSector = firstSector + sectors;
+    IODeviceMemory *mmio = IODeviceMemory::withRange(kRightXhciBase, kRightXhciBytes);
+    if (mmio) {
+        registers = mmio->map(kIOMapAnywhere | kIOMapInhibitCache);
+        mmio->release();
+    }
+    if (!registers) {
+        *reason = "Yoga right xHCI MMIO map failed";
+        return false;
+    }
+
+    // The firmware leaves this controller's DMA domain available across EBS.
+    // Keep one coherent physical arena pinned for the lifetime of the driver.
+    arena = IOBufferMemoryDescriptor::inTaskWithOptions(kernel_task,
+        static_cast<IOOptionBits>(kIODirectionInOut) | static_cast<IOOptionBits>(kIOMemoryPhysicallyContiguous) |
+        static_cast<IOOptionBits>(kIOMapInhibitCache) | static_cast<IOOptionBits>(kIOMemoryMapperNone),
+        kArenaBytes, YOGA_USB_READ_BYTES);
+    if (!arena || arena->prepare() != kIOReturnSuccess) {
+        *reason = "Yoga right xHCI DMA allocation failed";
+        return false;
+    }
+    IOByteCount contiguous = 0;
+    const uint64_t bus = arena->getPhysicalSegment(0, &contiguous, kIOMemoryMapperNone);
+    ioLock = IOLockAlloc();
+    if (!bus || bus % YOGA_USB_READ_BYTES || contiguous < kArenaBytes || !ioLock) {
+        *reason = "Yoga right xHCI DMA arena is not contiguous and aligned";
+        return false;
+    }
+    auto *memory = static_cast<uint8_t *>(arena->getBytesNoCopy());
+    if (yoga_usb_msc_start(&storage, registers->getVirtualAddress(), memory, bus, kArenaBytes)) {
+        printf("Yoga USB: xHCI init step %u, storage step %u\n", storage.controller.stats.init_step, storage.step);
+        *reason = "Yoga right xHCI or USB mass storage initialization failed";
+        return false;
+    }
+    if (endSector > storage.sectors) {
+        *reason = "Yoga USB root extent exceeds the attached disk";
+        return false;
+    }
+    readCache.data = static_cast<uint8_t *>(IOMalloc(4096 * YogaReadCache::slots));
+    printf("Yoga USB: port speed ID=%u cache KiB=%u burst_out=%u burst_in=%u\n", storage.device.speed,
+           readCache.data ? 4u * YogaReadCache::slots : 0u, storage.burst[0], storage.burst[1]);
+    storageReady = true;
+    printf("Yoga USB: right xHCI ready, %u sectors, root [%llu, %llu)\n",
+           storage.sectors, (unsigned long long)firstSector, (unsigned long long)endSector);
+    yoga_bootlog_start();
+    return true;
+}
+
+bool yogaUsbRootRange(uint64_t *first, uint64_t *last, const char **reason)
+{
+    if (!storageReady) {
+        *reason = "Yoga USB root extent is unavailable";
+        return false;
+    }
+    *first = firstSector / kSectorsPerBlock;
+    *last = endSector / kSectorsPerBlock - 1;
+    return true;
+}
+
+IOReturn yogaUsbRead4k(uint8_t lun, uint64_t lba, uint32_t blocks, void *buffer)
+{
+    const uint64_t sector = lba * kSectorsPerBlock;
+    const uint64_t count = static_cast<uint64_t>(blocks) * kSectorsPerBlock;
+    if (!storageReady || lun || !blocks || !buffer || lba > UINT32_MAX / kSectorsPerBlock ||
+        sector < firstSector || sector >= endSector || count > endSector - sector) {
+        return kIOReturnBadArgument;
+    }
+    const uint64_t entered = xhci_now_us();
+    IOLockLock(ioLock);
+    const uint64_t acquired = xhci_now_us();
+    if (!claimNormalBus()) {
+        IOLockUnlock(ioLock);
+        return kIOReturnBusy;
+    }
+    auto fetch = [](uint64_t at, uint32_t n) {
+        return yoga_usb_msc_read(&storage, static_cast<uint32_t>(at * kSectorsPerBlock),
+                                 n * kSectorsPerBlock) == 0;
+    };
+    const uint32_t done = readCache.read(lba, blocks, endSector / kSectorsPerBlock,
+                                         static_cast<uint8_t *>(buffer), storage.buffer, fetch);
+    const IOReturn result = done == blocks ? kIOReturnSuccess : kIOReturnIOError;
+    __atomic_fetch_add(&readCount, 1, __ATOMIC_RELAXED);
+    __atomic_fetch_add(&readBytes, done * 4096ULL, __ATOMIC_RELAXED);
+    __atomic_fetch_add(&readWait, acquired - entered, __ATOMIC_RELAXED);
+    __atomic_fetch_add(&readTime, xhci_now_us() - acquired, __ATOMIC_RELAXED);
+    if (result) __atomic_fetch_add(&readErrors, 1, __ATOMIC_RELAXED);
+    releaseBus();
+    IOLockUnlock(ioLock);
+    return result;
+}
+
+bool yogaUsbLogOpen(uint64_t lba, uint32_t blocks, const uint8_t identity[16])
+{
+    const uint64_t sectors = static_cast<uint64_t>(blocks) * kSectorsPerBlock;
+    if (!storageReady || !lba || (lba % kSectorsPerBlock) || lba >= storage.sectors ||
+        sectors > storage.sectors - lba || (lba < endSector && firstSector < lba + sectors)) return false;
+    if (yoga_usb_msc_read(&storage, static_cast<uint32_t>(lba), kSectorsPerBlock)) return false;
+
+    uint8_t header[28];
+    const volatile uint8_t *dma = storage.buffer;
+    for (unsigned i = 0; i < sizeof(header); ++i) header[i] = dma[i];
+    if (memcmp(header, "YOGALOG1", 8) || memcmp(header + 8, identity, 16)) return false;
+    uint32_t declaredBlocks;
+    memcpy(&declaredBlocks, header + 24, sizeof(declaredBlocks));
+    if (declaredBlocks != blocks) return false;
+    logSector = lba;
+    logBlocks = blocks;
+    return true;
+}
+
+bool yogaUsbLogLock(bool panic, bool queue)
+{
+    if (!logBlocks) return false;
+    if (panic) {
+        // The owner may already be stopped. Never sleep, steal its DMA
+        // buffer or wait indefinitely for a transfer to complete.
+        for (unsigned i = 0; i < 100; ++i) {
+            if (claimBus()) return true;
+            IODelay(50);
+        }
+        return claimBus();
+    }
+    // Only the dedicated snapshot thread may queue behind normal I/O.
+    // The critical-exit hook has its own bounded try-lock budget.
+    if (queue) IOLockLock(ioLock);
+    else if (!IOLockTryLock(ioLock)) return false;
+    if (claimBus()) return true;
+    IOLockUnlock(ioLock);
+    return false;
+}
+
+void yogaUsbLogUnlock(bool panic)
+{
+    releaseBus();
+    if (!panic) IOLockUnlock(ioLock);
+}
+
+bool yogaUsbLogRead(uint32_t block, uint8_t *bytes, uint32_t count)
+{
+    if (!count || block >= logBlocks || count > logBlocks - block || count > YOGA_USB_READ_BYTES / 4096 ||
+        yoga_usb_msc_read(&storage, static_cast<uint32_t>(logSector + block * kSectorsPerBlock),
+                          count * kSectorsPerBlock)) return false;
+    memcpy(bytes, storage.buffer, count * 4096);
+    return true;
+}
+
+bool yogaUsbLogWrite(uint32_t block, const uint8_t *bytes, uint32_t count)
+{
+    if (!block || !count || block >= logBlocks || count > logBlocks - block ||
+        count > YOGA_USB_READ_BYTES / 4096) return false;
+    memcpy(storage.buffer, bytes, count * 4096);
+    return yoga_usb_msc_write(&storage, static_cast<uint32_t>(logSector + block * kSectorsPerBlock),
+                              count * kSectorsPerBlock) == 0;
+}
+
+bool yogaUsbLogSync()
+{
+    return yoga_usb_msc_sync(&storage) == 0;
+}
+
+namespace {
+uint64_t journalSector;
+constexpr uint32_t journalBlocks = 1048576;
+}
+
+bool yogaJournalOpen(bool &enabled)
+{
+    uint64_t lba = 0;
+    char id[34] = {};
+    enabled = false;
+    const bool arg = PE_parse_boot_argn("yoga-data-lba", &lba, sizeof(lba));
+    const bool key = PE_parse_boot_arg_str("yoga-data-id", id, sizeof(id));
+    if (!arg && !key) return true;
+    constexpr uint64_t sectors = journalBlocks * kSectorsPerBlock;
+    if (!storageReady || !logBlocks || !arg || !key || !lba || lba % kSectorsPerBlock ||
+        id[32] || lba > UINT32_MAX - (sectors - 1) || lba >= storage.sectors || sectors > storage.sectors - lba ||
+        (lba < endSector && firstSector < lba + sectors) ||
+        (lba < logSector + logBlocks * kSectorsPerBlock && logSector < lba + sectors)) return false;
+
+    IOLockLock(ioLock);
+    if (!claimNormalBus()) { IOLockUnlock(ioLock); return false; }
+    bool ok = true;
+    for (unsigned i = 0; i < 2 && ok; ++i) {
+        const auto at = static_cast<uint32_t>(lba + i * (sectors - kSectorsPerBlock));
+        if (yoga_usb_msc_read(&storage, at, kSectorsPerBlock)) { ok = false; break; }
+        uint8_t header[28];
+        const volatile uint8_t *dma = storage.buffer;
+        for (unsigned j = 0; j < sizeof(header); ++j) header[j] = dma[j];
+        uint32_t count;
+        memcpy(&count, header + 24, sizeof(count));
+        ok = !memcmp(header, "YOGADAT1", 8) && count == journalBlocks;
+        for (unsigned j = 0; j < 32 && ok; ++j) {
+            unsigned nibble = (header[8 + j / 2] >> ((1 - j % 2) * 4)) & 15;
+            ok = id[j] == "0123456789abcdef"[nibble];
+        }
+    }
+    if (ok) { journalSector = lba; enabled = true; }
+    releaseBus();
+    IOLockUnlock(ioLock);
+    return ok;
+}
+
+bool yogaJournalIO(bool write, uint32_t block, uint8_t *data, uint32_t count)
+{
+    if (!journalSector || !block || !count || !data || block >= journalBlocks - 1 ||
+        count > journalBlocks - 1 - block || count > YOGA_USB_READ_BYTES / 4096) return false;
+    IOLockLock(ioLock);
+    if (!claimNormalBus()) { IOLockUnlock(ioLock); return false; }
+    const auto lba = static_cast<uint32_t>(journalSector + block * kSectorsPerBlock);
+    bool ok;
+    if (write) {
+        memcpy(storage.buffer, data, count * 4096);
+        const auto start = xhci_now_us();
+        const int rc = yoga_usb_msc_write(&storage, lba, count * kSectorsPerBlock);
+        const int sync = rc ? 0 : yoga_usb_msc_sync(&storage);
+        ok = !rc && !sync;
+        const auto elapsed = xhci_now_us() - start;
+        if (!ok || elapsed > 1000000)
+            printf("Yoga journal: page=%u n=%u write=%d sync=%d us=%llu\n",
+                   block, count, rc, sync, (unsigned long long)elapsed);
+    } else {
+        ok = !yoga_usb_msc_read(&storage, lba, count * kSectorsPerBlock);
+        if (ok) memcpy(data, storage.buffer, count * 4096);
+    }
+    releaseBus();
+    IOLockUnlock(ioLock);
+    return ok;
+}
+
+extern "C" bool yoga_usb_read_zap(uint8_t *buf, uint32_t maxBytes, uint32_t *outBytes)
+{
+    if (outBytes) *outBytes = 0;
+    if (!buf || maxBytes < 52u) return false;
+    uint64_t lba = 0;
+    uint32_t bytes = 0;
+    const bool hasLba = PE_parse_boot_argn("yoga-zap-lba", &lba, sizeof(lba));
+    const bool hasLen = PE_parse_boot_argn("yoga-zap-bytes", &bytes, sizeof(bytes));
+    if (!hasLba || !hasLen || !storageReady || !lba || (lba % kSectorsPerBlock) != 0 ||
+        bytes < 52u || bytes > maxBytes || bytes > 16384u) return false;
+    const uint32_t sectors = ((bytes + 4095u) & ~4095u) / 512u;
+    if (!sectors || sectors > YOGA_USB_READ_BYTES / 512u || lba > UINT32_MAX - (sectors - 1u) ||
+        lba >= storage.sectors || sectors > storage.sectors - lba ||
+        (lba < endSector && firstSector < lba + sectors) ||
+        (logBlocks && lba < logSector + logBlocks * kSectorsPerBlock && logSector < lba + sectors) ||
+        (journalSector && lba < journalSector + journalBlocks * kSectorsPerBlock && journalSector < lba + sectors)) {
+        return false;
+    }
+    IOLockLock(ioLock);
+    if (!claimNormalBus()) { IOLockUnlock(ioLock); return false; }
+    const bool ok = (yoga_usb_msc_read(&storage, static_cast<uint32_t>(lba), static_cast<uint16_t>(sectors)) == 0);
+    if (ok) {
+        memcpy(buf, storage.buffer, bytes);
+        if (outBytes) *outBytes = bytes;
+    }
+    releaseBus();
+    IOLockUnlock(ioLock);
+    return ok;
+}
+
+#include "YogaTelemetry.h"
+#include "YogaAdreno.h"
+#include <IOKit/IODeviceTreeSupport.h>
+#include <IOKit/IOService.h>
+#include <libkern/c++/OSIterator.h>
+#include <libkern/c++/OSDictionary.h>
+#include <libkern/c++/OSData.h>
+
+static void yogaProbeGraphics()
+{
+    auto *node = IORegistryEntry::fromPath("/chosen/yoga-gpu", gIODTPlane);
+    if (!node) {
+        printf("Yoga GPU: ADT resources absent\n");
+        return;
+    }
+    const char *invalid = YogaAdreno::probe([&](const char *key, uint32_t &value) {
+        auto *property = OSDynamicCast(OSData, node->getProperty(key));
+        if (!property || property->getLength() != sizeof(value)) return false;
+        memcpy(&value, property->getBytesNoCopy(), sizeof(value));
+        return true;
+    });
+    node->release();
+    if (invalid) printf("Yoga GPU: incompatible resource %s\n", invalid);
+    else printf("Yoga GPU: X1-85 43050c01 ADT matched, GMU/SMMU not started\n");
+}
+
+static int yogaServiceCount(const char *name)
+{
+    OSDictionary *matching = IOService::serviceMatching(name);
+    OSIterator *it = matching ? IOService::getMatchingServices(matching) : nullptr;
+    if (matching) matching->release();
+    if (!it) return -1;
+    unsigned count = 0;
+    while (it->getNextObject()) ++count;
+    it->release();
+    return count;
+}
+
+extern "C" {
+extern volatile uint64_t ml_cpu_up_processors;
+extern volatile uint32_t armcpu_core_timer[12], armcpu_core_sgi[12], armcpu_cpu_init_completed;
+extern volatile uint64_t native_data_io_reads, native_data_io_writes, native_ram_block_failures;
+}
+
+namespace {
+YogaDemand policy[3];
+YogaCoreSample samples[3][4];
+bool collecting;
+IOMemoryMap *sensors[3];
+IOMemoryMap *channel;
+
+IOMemoryMap *mapStatus(IOPhysicalAddress base)
+{
+    auto *descriptor = IODeviceMemory::withRange(base, 4096);
+    if (!descriptor) return nullptr;
+    auto *mapping = descriptor->map(kIOMapAnywhere | kIOMapInhibitCache | kIOMapReadOnly);
+    descriptor->release();
+    return mapping;
+}
+
+uint32_t readStatus(IOMemoryMap *mapping, unsigned offset)
+{
+    return *reinterpret_cast<const volatile uint32_t *>(mapping->getVirtualAddress() + offset);
+}
+}
+
+// rtclock_intr runs on the sampled CPU with IRQs masked. Never enable counters
+// here. Absent AMU or frozen firmware counters produce no MHz sample.
+extern "C" void yoga_clock_sample(void)
+{
+    if (!__atomic_load_n(&collecting, __ATOMIC_RELAXED)) return;
+    uint64_t id, features;
+    asm volatile("mrs %0, mpidr_el1" : "=r"(id));
+    unsigned cluster = (id >> 16) & 255, core = (id >> 8) & 255;
+    if (cluster >= 3 || core >= 4) return;
+    auto &sample = samples[cluster][core];
+    const uint64_t now = xhci_now_us();
+    if (now - sample.previous < 50000) return;
+    asm volatile("mrs %0, id_aa64pfr0_el1" : "=r"(features));
+    if (((features >> 44) & 15) == 0) {
+        sample.previous = now;
+        return;
+    }
+    uint64_t cycles, reference;
+    asm volatile("mrs %0, S3_3_C13_C4_0\n\tmrs %1, S3_3_C13_C4_1"
+                 : "=r"(cycles), "=r"(reference));
+    sample.update(now, cycles, reference);
+}
+
+void yogaSampleReport()
+{
+    static uint64_t reports;
+    const uint64_t current = reports + 1;
+    yogaSampleProgress(current, 1);
+    if (current >= 30) {
+        const uint64_t writer = yogaWriterProgress();
+        printf("Yoga live: report=%llu writer=%llu stage=%u\n",
+               (unsigned long long)current, (unsigned long long)(writer >> 8), (unsigned)(writer & 255));
+    }
+    if (!reports) {
+        yogaProbeGraphics();
+        // The sampler runs for the lifetime of the transport. Keep
+        // its four read-only maps across the switch to slow sampling.
+        // X1E80100 TM0..2, CPU top/bottom channels 1..8 and CPUSS 9..10.
+        // Snapintosh run173 LEVEL_GET is a raw level, not a frequency.
+        for (unsigned c = 0; c < 3; ++c) sensors[c] = mapStatus(0x0c271000 + 4096 * c);
+        channel = mapStatus(0x17430000);
+        __atomic_store_n(&collecting, true, __ATOMIC_RELEASE);
+    }
+    // Start live Adreno X1-85 bring-up at report=2 (~10s, after IOSurfaceRoot
+    // and NativeLegacyDisplay attach, before WindowServer launches at ~24s).
+    if (current == 2 && !yogaCriticalPending()) {
+        yogaSampleProgress(current, 21);
+        yoga_gpu_cx_probe();
+    }
+    yogaSampleProgress(current, 2);
+    if ((reports >= 30 || reports % 10 == 0) && yoga_display_report)
+        yoga_display_report();
+    yogaSampleProgress(current, 3);
+    if (reports == 5 || reports == 10 || reports == 20 ||
+        (reports >= 30 && (reports == 31 || reports % 5 == 0)))
+        yoga_gpu_power_report();
+    yogaSampleProgress(current, 4);
+    if (reports % 10 == 0 || reports == 45) {
+        printf("Yoga services: IOWatchdog=%d IOMobileFramebuffer=%d\n",
+               yogaServiceCount("IOWatchdog"), yogaServiceCount("IOMobileFramebuffer"));
+        printf("Yoga services: AppleKeyStore=%d IOSurfaceRoot=%d IOFramebuffer=%d IOAccelerator=%d IOAES=%d IOEth=%d\n",
+               yogaServiceCount("AppleKeyStore"), yogaServiceCount("IOSurfaceRoot"),
+               yogaServiceCount("IOFramebuffer"), yogaServiceCount("IOAccelerator"),
+               yogaServiceCount("IOAESAccelerator"), yogaServiceCount("IOEthernetInterface"));
+        printf("Yoga panel: manager=%d display=%d watchdog=%d\n",
+               yogaServiceCount("AppleDisplayManager"), yogaServiceCount("IODisplay"),
+               yogaServiceCount("IOWatchdog"));
+        printf("Yoga providers: Adreno=%d IOGPU=%d AppleVirtIOEntropy=%d (-1=no iterator)\n",
+               yogaServiceCount("YogaAdrenoPlatform"), yogaServiceCount("IOGPU"),
+               yogaServiceCount("AppleVirtIOEntropy"));
+    }
+    const uint64_t now = xhci_now_us();
+    for (unsigned c = 0; c < 3; ++c) {
+        yogaSampleProgress(current, 10 + 2 * c);
+        int peak = -9999;
+        unsigned valid = 0, active = 0, fastest = 0, busiest = 0;
+        if (sensors[c]) {
+            for (unsigned s = 1; s <= 10; ++s) {
+                int dc;
+                if (!yogaTemperature(readStatus(sensors[c], 0xa0 + 4 * s), dc)) continue;
+                ++valid;
+                if (dc > peak) peak = dc;
+            }
+        }
+        uint64_t busy = 0;
+        for (auto &sample : samples[c]) {
+            busy += sample.takeHighLoad();
+            unsigned duty = 0;
+            const unsigned mhz = sample.recent(now, &duty);
+            if (duty > busiest) busiest = duty;
+            if (mhz) ++active;
+            if (mhz > fastest) fastest = mhz;
+        }
+        const unsigned n = busy >> 32;
+        const unsigned level = channel ? readStatus(channel, 0x118 + c * 8) : UINT32_MAX;
+        yogaSampleProgress(current, 11 + 2 * c);
+        printf("Yoga CPU%u: level=%u max_active_MHz=%u samples=%u peak_dC=%d sensors=%u duty_pct=%u demand=%d busy_avg_MHz=%u busy_n=%u\n",
+               c, level,
+               fastest, active, peak, valid, busiest, policy[c].update(busiest, active, valid, peak),
+               n ? static_cast<unsigned>(busy) / n : 0, n);
+    }
+#define YOGA_COUNT(x) static_cast<unsigned long long>(__atomic_load_n(&(x), __ATOMIC_RELAXED))
+    yogaSampleProgress(current, 20);
+    unsigned timer = 0, ipi = 0;
+    for (unsigned i = 0; i < 12; ++i) {
+        if (armcpu_core_timer[i]) timer |= 1u << i;
+        if (armcpu_core_sgi[i]) ipi |= 1u << i;
+    }
+    printf("Yoga SMP: up=0x%llx timer=0x%x ipi=0x%x sched=%u\n",
+           YOGA_COUNT(ml_cpu_up_processors), timer, ipi, armcpu_cpu_init_completed);
+    printf("Yoga IO: root_reads=%llu bytes=%llu read_us=%llu wait_us=%llu errors=%llu data_reads=%llu writes=%llu failures=%llu\n",
+           YOGA_COUNT(readCount), YOGA_COUNT(readBytes), YOGA_COUNT(readTime), YOGA_COUNT(readWait),
+           YOGA_COUNT(readErrors), YOGA_COUNT(native_data_io_reads), YOGA_COUNT(native_data_io_writes),
+           YOGA_COUNT(native_ram_block_failures));
+    printf("Yoga BOT: reads=%llu blocks=%llu ahead=%llu hits=%llu single=%llu full=%llu\n",
+           YOGA_COUNT(readCache.commands), YOGA_COUNT(readCache.fetched),
+           YOGA_COUNT(readCache.speculative), YOGA_COUNT(readCache.hits),
+           YOGA_COUNT(readCache.singles), YOGA_COUNT(readCache.full));
+    printf("Yoga READ10: cbw_us=%llu payload_us=%llu csw_us=%llu\n",
+           YOGA_COUNT(storage.read_commands), YOGA_COUNT(storage.read_payload), YOGA_COUNT(storage.read_status));
+#undef YOGA_COUNT
+    ++reports;
+    if (reports == 46 || reports % 10 == 0)
+        printf("Yoga sampler: report=%llu complete\n", (unsigned long long)reports);
+    yogaSampleProgress(current, 0);
+}

@@ -1,0 +1,16 @@
+# Required firmware inputs: relative path | source | SHA-256 | consumer
+# Fill each entry from this board's firmware package.
+#
+# Dell Latitude 7455 firmware comes exclusively from the machine's own Windows
+# DriverStore (C:\Windows\System32\DriverStore\FileRepository), extracted with
+# qcom-firmware-extract. The repository does not distribute any of these files;
+# contributors supply them privately and only the SHA-256 is recorded here.
+#
+# Expected list (paths per mainline x1e80100-dell-latitude-7455.dts):
+#
+# qcdxkmsuc8380.mbn | DriverStore: qcom/x1e80100/dell/latitude-7455/ | pending | GPU ZAP shader (Stage 3, Adreno X1-85)
+# qcadsp8380.mbn    | DriverStore: qcom/x1e80100/dell/latitude-7455/ | pending | ADSP firmware (Stage 5, audio graph)
+# adsp_dtbs.elf     | DriverStore: qcom/x1e80100/dell/latitude-7455/ | pending | ADSP audio topology (Stage 5)
+# qccdsp8380.mbn    | DriverStore: qcom/x1e80100/dell/latitude-7455/ | pending | CDSP firmware
+# cdsp_dtbs.elf     | DriverStore: qcom/x1e80100/dell/latitude-7455/ | pending | CDSP topology
+# qcvss8380.mbn     | DriverStore: qcom/x1e80100/dell/latitude-7455/ | pending | Iris video decoder (later stage)

@@ -1,0 +1,137 @@
+/dts-v1/;
+
+/*
+ * Stage 1 bring-up Device Tree for Dell Latitude 7455 (Qualcomm Snapdragon X Elite X1E-80-100).
+ * Hardware addresses match mainline Linux arch/arm64/boot/dts/qcom/hamoa.dtsi
+ * (SoC-common CPU/PSCI/GIC/memory layout) and the Dell board files
+ * x1e80100-dell-latitude-7455.dts / x1-dell-thena.dtsi.
+ *
+ * Stage 1 keeps the hamoa SoC subset shared with the X1E baseline: 12x Oryon v1
+ * CPUs in three clusters, PSCI SMC, the full physical DRAM span and the GICv3
+ * distributor/redistributors. Board peripherals (keyboard@5 and touchpad@2c on
+ * i2c, the LGD 0x0754 eDP panel behind mdss_dp3, the 4x WSA8845 speakers and
+ * the WCD9385 headphone codec) are deliberately NOT described yet; they will be
+ * added stage by stage once real Latitude 7455 dumps arrive from contributors
+ * (see README "设备信息采集 / Device information collection").
+ */
+
+/ {
+    model = "Dell Latitude 7455 (Snapdragon X Elite X1E-80-100)";
+    compatible = "dell,latitude-7455", "qcom,x1e80100";
+    #address-cells = <2>;
+    #size-cells = <2>;
+    interrupt-parent = <&intc>;
+
+    cpus {
+        #address-cells = <2>;
+        #size-cells = <0>;
+        timebase-frequency = <19200000>;
+
+        cpu0: cpu@0 {
+            device_type = "cpu";
+            compatible = "qcom,oryon";
+            reg = <0x0 0x0>;
+            enable-method = "psci";
+        };
+        cpu1: cpu@100 {
+            device_type = "cpu";
+            compatible = "qcom,oryon";
+            reg = <0x0 0x100>;
+            enable-method = "psci";
+        };
+        cpu2: cpu@200 {
+            device_type = "cpu";
+            compatible = "qcom,oryon";
+            reg = <0x0 0x200>;
+            enable-method = "psci";
+        };
+        cpu3: cpu@300 {
+            device_type = "cpu";
+            compatible = "qcom,oryon";
+            reg = <0x0 0x300>;
+            enable-method = "psci";
+        };
+        cpu4: cpu@10000 {
+            device_type = "cpu";
+            compatible = "qcom,oryon";
+            reg = <0x0 0x10000>;
+            enable-method = "psci";
+        };
+        cpu5: cpu@10100 {
+            device_type = "cpu";
+            compatible = "qcom,oryon";
+            reg = <0x0 0x10100>;
+            enable-method = "psci";
+        };
+        cpu6: cpu@10200 {
+            device_type = "cpu";
+            compatible = "qcom,oryon";
+            reg = <0x0 0x10200>;
+            enable-method = "psci";
+        };
+        cpu7: cpu@10300 {
+            device_type = "cpu";
+            compatible = "qcom,oryon";
+            reg = <0x0 0x10300>;
+            enable-method = "psci";
+        };
+        cpu8: cpu@20000 {
+            device_type = "cpu";
+            compatible = "qcom,oryon";
+            reg = <0x0 0x20000>;
+            enable-method = "psci";
+        };
+        cpu9: cpu@20100 {
+            device_type = "cpu";
+            compatible = "qcom,oryon";
+            reg = <0x0 0x20100>;
+            enable-method = "psci";
+        };
+        cpu10: cpu@20200 {
+            device_type = "cpu";
+            compatible = "qcom,oryon";
+            reg = <0x0 0x20200>;
+            enable-method = "psci";
+        };
+        cpu11: cpu@20300 {
+            device_type = "cpu";
+            compatible = "qcom,oryon";
+            reg = <0x0 0x20300>;
+            enable-method = "psci";
+        };
+    };
+
+    psci {
+        compatible = "arm,psci-1.0";
+        method = "smc";
+    };
+
+    /* Cover the full X1E physical DRAM span (0x80000000..0x10_8000_0000)
+     * including the high DRAM window at 0x8_8000_4000..0xa_0000_4000 so XNU
+     * gDramBase/gDramSize recognizes owned DRAM for VM_WIMG_WCOMB (Normal NC
+     * 0x44 instead of Device-GRE 0x0c). The Latitude 7455 ships up to 32 GiB
+     * on the same hamoa memory map as the Yoga Slim 7x baseline. */
+    memory@80000000 {
+        device_type = "memory";
+        reg = <0x0 0x80000000 0x10 0x00000000>;
+    };
+
+    soc {
+        compatible = "simple-bus";
+        #address-cells = <2>;
+        #size-cells = <2>;
+        ranges;
+
+        intc: interrupt-controller@17000000 {
+            compatible = "arm,gic-v3";
+            unixnu,adt-name = "intc";
+            #interrupt-cells = <3>;
+            #address-cells = <0>;
+            interrupt-controller;
+            redistributor-stride = <0x0 0x40000>;
+            reg = <0x0 0x17000000 0x0 0x10000>,
+                  <0x0 0x17080000 0x0 0x300000>;
+            interrupts = <1 9 0x4>;
+        };
+    };
+};

@@ -1,0 +1,53 @@
+name: Device information
+about: 提供 Latitude 7455 设备信息 / Contribute device information from your Latitude 7455
+title: "[Device info] "
+labels: device-info
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢！这个仓库需要真机信息推进移植。公开可发的：日志、DTS dump、EDID、哈希、照片。
+        **专有固件二进制不要发在这里**——评论一句"我有固件"，我们会给你私密渠道。
+
+        Thanks! This repository is waiting for real-hardware evidence. Public material:
+        logs, DT dumps, EDID, hashes, photos. **Do NOT post proprietary firmware binaries
+        here** — mention you have them and we will provide a private channel.
+
+  - type: input
+    id: config
+    attributes:
+      label: 机器配置 / Machine configuration
+      description: 例如 / e.g. X1E-80-100, 32 GB, 1 TB, QHD+ touch, BIOS 2.16.0
+    validations:
+      required: true
+
+  - type: dropdown
+    id: material
+    attributes:
+      label: 我能提供 / I can provide
+      options:
+        - Linux 侧 dump（dmesg / DTS / EDID / I²C / 音频）— Linux dumps
+        - Windows DriverStore 固件备份（仅私密渠道）/ Firmware backup (private channel only)
+        - 首次 U 盘引导 UniXNU 的结果（照片/日志）/ First UniXNU boot attempt result
+        - 其他 / Other
+      multiple: true
+    validations:
+      required: true
+
+  - type: textarea
+    id: details
+    attributes:
+      label: 内容 / Details
+      description: |
+        直接粘贴 dmesg 片段、哈希（`sha256sum <文件>`）、照片拖进来即可。
+        Paste log excerpts, `sha256sum` output, or drag photos here.
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: rules
+    attributes:
+      label: 确认 / Confirm
+      options:
+        - label: 我没有在这个 issue 里上传任何专有固件、Apple 镜像或个人隐私数据 / No proprietary firmware, Apple images or personal data uploaded here
+          required: true

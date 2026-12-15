@@ -1,0 +1,176 @@
+schema_version = 2
+
+[board]
+name = "latitude-7455"
+soc = "X1E-80-100"
+soc_source = "sm8750"
+os_profile = "macos-27.3-26C5035r"
+description = "Dell Latitude 7455 (Snapdragon X Elite X1E-80-100, Adreno X1-85): native EL1 4 KiB macOS 27.3 bring-up via stock ARM64 UEFI"
+kit = "latitude-7455"
+example = false
+
+# Baseline note: this board is the same hamoa SoC and the same Adreno X1-85
+# (chip id 0x43050c01) as the Lenovo Yoga Slim 7x (X1E-78-100). The Stage 1
+# component set, kernel arguments and chosen GPU node below are inherited from
+# the verified ccmd16/UniXNU-yoga-slim7x baseline; every value still has to be
+# re-verified on Latitude 7455 hardware as logs come in from contributors.
+
+[components]
+include = [
+  "ArmDTPlatform",
+  "ArmCpu",
+  "GopFramebuffer",
+  "ShengUfs",
+  "RamBlock",
+  "Adreno740",
+  "AdrenoMetal",
+  "SoftwareAES",
+  "XnuPrelink",
+  "DarwinBoot",
+]
+
+[kernel]
+defconfig = "latitude_7455_macos_defconfig"
+config_fragments = ["arch:configs/common.config", "soc:configs/sm8750.config", "os:configs/macos.config"]
+patch_series = ["arch:patches/xnu/series", "device:patches/xnu/hamoa-series", "os:patches/xnu/series", "device:patches/xnu/series"]
+archives = [
+  "build-corecrypto-14.py",
+  "build-corecrypto-14.py --namespace",
+  "component:ArmDTPlatform",
+  "component:ArmCpu",
+  "build-libpthread-kernel.py",
+  "build-yoga-stage1-stubs.py",
+  "build-yoga-usb-storage.py",
+  "build-yoga-display.py",
+  "build-yoga-adreno.py",
+  "build-adreno740-accelerator.py",
+]
+
+[kernel.embedded_components]
+GopFramebuffer = "build-yoga-display.py"
+SoftwareAES = "build-yoga-display.py"
+ShengUfs = "build-yoga-usb-storage.py"
+RamBlock = "build-yoga-usb-storage.py"
+Adreno740 = "build-yoga-adreno.py"
+
+[device_tree]
+source = "device:dts/latitude_7455.dts"
+include_dirs = ["device:dts"]
+
+[adt.chosen.u32]
+# X1E has no Apple CTRR. XNU requires the explicit 32-bit capability at TUNABLES.
+kernel-ctrr-to-be-enabled = 0
+
+[adt.defaults.u32]
+# No core sleep registration without board evidence.
+sleep-disabled = 1
+# No Apple PMGR, SEP or DCP on hamoa: report a virtual platform so AMFI does not
+# wait for ApplePMGRNub and WindowServer takes the IOMFBDisplay path.
+vmm-present = 1
+# BCM2837 compiles with CONFIG_VNODES=1024 (<xsmall>), clipping desiredvnodes to
+# 1024 and triggering vnode-limit kills. XNU reads /defaults/kern.maxvnodes
+# before clipping: 6 GiB owned window / 64 KiB + 1024 = 99328.
+"kern.maxvnodes" = 99328
+
+# Passive X1-85 resource discovery under /chosen keeps the active GIC
+# arm-io translation window unchanged. No SM8550 register programming.
+# The chosen node name and the yoga-* boot arguments below are inherited
+# identifiers consumed by the XNU patches and packages of the shared X1E
+# baseline; they are SoC-generic and intentionally kept identical.
+[adt.chosen.yoga-gpu.u32]
+chip-id = 0x43050c01
+gpu-base = 0x03d00000
+gpu-size = 0x40000
+gmu-base = 0x03d6a000
+gmu-size = 0x35000
+smmu-base = 0x03da0000
+smmu-size = 0x40000
+gpucc-base = 0x03d90000
+gpucc-size = 0xa000
+gpu-spi = 300
+hfi-spi = 304
+gmu-spi = 305
+gpu-sid = 0
+lpac-sid = 1
+gmu-sid = 5
+
+[payload]
+volume = "LAT7455"
+size_mib = 200
+loader = "payload"
+title = "UniXNU macOS 27.3 (Latitude 7455)"
+# Inherited from the verified Yoga Slim 7x Stage 1 baseline (same SoC, same GPU).
+# Re-evaluate every argument against real Latitude 7455 boot logs before
+# promoting any area past 'planned'.
+kernel_args = [
+  "-v",
+  "serial=0",
+  "vc-text=1",
+  "timebase-hz=24000000",
+  "timebase-user=1",
+  "cs-lazy=1",
+  "debug=0x14e",
+  "sched_preemption_disable_debug_mode=0",
+  "interrupt-masked-debug-mode=0",
+  "acm_fastsim=1",
+  "smp=1",
+  "armcpu-self-ipi=1",
+  # Keep the cold-boot mapping within the native 4 KiB bootstrap table budget.
+  "window-auto=0",
+  # Native 4 KiB lockdown must keep the early mappings' contiguous hint consistent.
+  "use_contiguous_hint=0",
+  "native-ufs-diagnostics=1",
+  "exec-log=1",
+  # CDC can be enabled by adding yoga-early-usb-debug=1 to this boot entry.
+  "yoga-usb-cdc=1",
+  "offline-mobile-graphics-load=1",
+  "offline-iogpu-load=1",
+  "ethernet=1",
+  "yoga-cx-probe=1",
+  "yoga-gpu-bringup=1",
+  "yoga-gpu-live=1",
+  "gpu-owned-coherent=1",
+  "gpu-metal=1",
+  "gpu-addon=1",
+  "no-lc=1",
+  "fb-bgra=1",
+  "ca-triple-buffer=1",
+  "ca-free-wakeup=1",
+  "ci-mps=0",
+  "offline-legacy-register=1",
+  "offline-legacy-gop=1",
+  "offline-legacy-unit-scale=2",
+  "offline-legacy-phase=4",
+  "offline-legacy-pm=1",
+  "offline-legacy-transfer=1",
+  "offline-legacy-validate=1",
+  "offline-legacy-cpu-present=1",
+  "fb-half=2",
+  "vsync=60",
+]
+# WindowServer 8-bit BGRA scanout fixup for macOS 27.3 26C5035r (matches sheng board.toml).
+text_fixups = ["dyld_shared_cache_arm64e.03,5de1134,08060037,1f2003d5"]
+
+[package]
+unixnu = "../UniXNU"
+
+[package.defconfig]
+"macos-27.3-26C5035r" = "latitude_7455_macos_defconfig"
+
+[payload.adt]
+chip_id = "6050"
+unique_chip_id = "required"
+packed_data_ramdisk = true
+owned_memory_size = "0x180000000"
+owned_memory_excluded_ranges = 64
+owned_memory_outside_ranges = 64
+loader_inputs = true
+
+[payload.runtime]
+target = "macos27"
+build = "26C5035r"
+data_seed_tool = "scripts/make-macos-data-seed.py"
+data_gib = 64
+skip_setup = false
+boot_shims = false
+gpu_addon = true

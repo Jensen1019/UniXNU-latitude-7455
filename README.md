@@ -1,0 +1,171 @@
+# UniXNU · Dell Latitude 7455 (macOS on Snapdragon X Elite)
+
+[![Stage 1 ESP](https://github.com/haol666/UniXNU-latitude-7455/actions/workflows/stage1-kernel.yml/badge.svg?branch=main)](../../actions/workflows/stage1-kernel.yml)
+
+Native **macOS 27.3 (`26C5035r`, arm64e, EL1 4 KiB XNU)** bring-up device repository for the
+**Dell Latitude 7455** (Qualcomm Snapdragon X Elite `X1E-80-100`, Adreno X1-85), built on
+[UniXNU](https://github.com/UniXNU/UniXNU) and derived from the verified same-SoC baseline
+[ccmd16/UniXNU-yoga-slim7x](https://github.com/ccmd16/UniXNU-yoga-slim7x).
+
+**In Chinese:** 这是在戴尔 Latitude 7455（骁龙 X Elite X1E-80-100，Adreno X1-85）上通过 UniXNU
+原生 EL1 4KB 内核运行 macOS 27.3 的设备仓库。它与联想 Yoga Slim 7x（X1E-78-100）是同一颗
+hamoa SoC、同一颗 GPU，Stage 1 基线完整继承自已实机验证的 ccmd16 仓库。
+
+> **当前状态：仓库由 Linux 公开源码推导构建，机主暂时没有实机，全部 area 处于 `planned`。**
+> GitHub Actions 全流程编译已经打通（内核 → 预链接 → UniXNU.efi/DarwinBoot.efi → GPU addon →
+> 可部署的 USB ESP 包）。**下一步唯一缺的就是真机信息**——如果你有一台 Latitude 7455，
+> 请看下面的「设备信息采集指南」，你贡献的一份固件/日志就能推进一整个阶段。
+
+## Hardware target
+
+| Component | Dell Latitude 7455 | 与 Yoga Slim 7x 基线的关系 |
+| --- | --- | --- |
+| SoC | Snapdragon X Elite `X1E-80-100`（12× Oryon v1，3 簇，双核 boost 4.0 GHz） | 同硅片，仅频率 bin 不同 |
+| GPU | Adreno X1-85（chip id `0x43050c01`，A7xx） | **完全相同** |
+| DRAM | 高配 32 GiB，hamoa 内存布局（低窗 + 0x8_8000_4000 高窗） | 相同 |
+| Display | 14″ 2560×1600 eDP 触摸屏，面板 ID **LGD 0x0754**（走 mdss_dp3） | 面板不同；Stage 1 只用 UEFI GOP |
+| Keyboard/Touchpad | HID-over-I²C：i2c0 `0x5` / `0x2c`，描述符寄存器 `0x20` | 地址不同（Yoga 是 0x15/0x3a/0x2c@0x1） |
+| Touchscreen | 实际枚举在 `0x34`，VID:PID `1FD2:B011`（DT 里写 0x09 是错的） | 无对应（Yoga 是 Goodix 27C6:0123） |
+| Audio | 4× WSA8845（swr0/swr3，**拓扑与 Yoga 逐字节一致**）+ **WCD9385** 耳机 codec（swr1/swr2）+ VA DMIC | 扬声器完全一致；WCD9385 是 Yoga 没有的独有部件 |
+| Camera | OV02E10 RGB + Himax HM1092 IR（CCI/MIPI，未列入任何阶段） | 同架构，均不计划支持 |
+| Wi-Fi/BT | WCN7850（pci `17cb:1107`），BT 走 uart14 | **完全相同** |
+| Storage | NVMe（pcie6a）；Stage 1 外置 USB 根 | 相同方案 |
+| UEFI | Insyde，BIOS 2.16.0 起步，GOP + 外置 USB ESP 引导 | 同机制 |
+
+Board facts 的出处：主线 Linux
+[`x1e80100-dell-latitude-7455.dts`](https://github.com/torvalds/linux/blob/master/arch/arm64/boot/dts/qcom/x1e80100-dell-latitude-7455.dts)
+与 [`x1-dell-thena.dtsi`](https://github.com/torvalds/linux/blob/master/arch/arm64/boot/dts/qcom/x1-dell-thena.dtsi)，
+以及 [mcclory/ubuntu-latitude-7455](https://github.com/mcclory/ubuntu-latitude-7455) 的实测记录。
+
+## Bring-up stages
+
+- **Stage 0（当前，CI-only）**：设备仓库成型，Actions 出完整的 Stage 1 USB root ESP 产物。
+- **Stage 1**：真机首次从外置 USB ESP 引导，EL1 内核 + GOP 控制台出字（`vc-text=1`）。
+- **Stage 2**：USB 根 → 内置 NVMe，进 macOS 基础系统（BaseSystem）。
+- **Stage 3**：Adreno X1-85 硬件加速（继承 Yoga 的 NativeMetal addon）。
+- **Stage 4**：I²C-HID 键盘/触控板（thena 地址）、电源/电池。
+- **Stage 5**：Wi-Fi（WCN7850）、音频外放（WSA8845 拓扑一致）、可选 WCD9385 耳机。
+
+## Building (CI)
+
+每次 push 到 `main` 自动触发 [stage1-kernel.yml](.github/workflows/stage1-kernel.yml)
+（macOS runner，约 1–2 小时），产出：
+
+- `latitude-7455-usb-root-esp` — 可部署到外置 FAT32 ESP 的完整包
+- `latitude-7455-prelinked-kernel` — 预链接内核 + 绑定报告
+- `latitude-7455-usb-root-logs` — 构建日志
+
+本地不需要任何构建环境；仓库严格 CI-only。
+
+## 设备信息采集指南 / Device information collection guide
+
+以下按**优先级**列出我们需要的材料。原则：**任何人在自己机器上合法采集、非公开的固件只走私密渠道，公开 issue 里只发哈希与日志。**
+
+### P0 - 固件备份（Windows 还在的话，装 Linux 前务必做）
+
+Qualcomm 板级固件只随 Windows 驱动发行，仓库不分发。需要从 **Latitude 7455 自己的**
+`C:\Windows\System32\DriverStore\FileRepository` 提取（整目录拷贝到 U 盘即可，约几百 MB），然后：
+
+```bash
+# 在任意 Linux/x86 机器上
+sudo apt install qcom-firmware-extract   # 或从 Ubuntu Concept PPA 获得 v20
+# v20 有两个已知 bug，先打这两个补丁（各一行）：
+#   LP#2171350: -d 模式先查分区再查搜索路径 → 调换 if 条件
+#   LP#2171351: 文件清单缺 qcvss8380.mbn → 清单里补一行（不存在的文件会被跳过）
+qcom-firmware-extract -d /path/to/FileRepository_backup
+```
+
+产出目录中我们需要（**不要上传到公开渠道**，见文末提交方式）：
+
+| 文件 | 用途 | 消费方 |
+| --- | --- | --- |
+| `qcom/x1e80100/dell/latitude-7455/qcdxkmsuc8380.mbn` | GPU ZAP 固件 | Stage 3 GPU |
+| `qcom/x1e80100/dell/latitude-7455/qcadsp8380.mbn` + `adsp_dtbs.elf` | ADSP 音频拓扑 | Stage 5 音频 |
+| `qcom/x1e80100/dell/latitude-7455/qccdsp8380.mbn` + `cdsp_dtbs.elf` | CDSP | 后续 |
+| `qcom/x1e80100/dell/latitude-7455/qcvss8380.mbn` | Iris 视频解码 | 后续 |
+
+同时在 [proprietary-files.txt](proprietary-files.txt) 里记录每个文件的 SHA-256（这个可以公开）。
+
+### P0 - Linux 侧基准 dump（U 盘启动 Ubuntu 26.10 ARM64 即可）
+
+参考 [mcclory 的实测帖](https://discourse.ubuntu.com/t/latitude-7455-on-26-10-built-it-twice-used-it-for-a-week-heres-whats-left/89825)装好 Concept 内核后，跑：
+
+```bash
+# 设备树与已加载驱动快照
+sudo dtc -I fs -O dts /sys/firmware/devicetree/base > my-latitude-7455.dts
+lsmod > loaded-modules.txt
+sudo dmesg > dmesg-boot.txt          # 开机后立刻执行，含 ath12k/音频/面板枚举
+sudo lspci -nnvv > lspci.txt         # WCN7850: 17cb:1107
+sudo lsusb -v > lsusb.txt 2>&1
+
+# 屏幕面板 EDID
+for c in /sys/class/drm/card*-*; do
+  cat "$c/edid" | edid-decode > "edid-$(basename $c).txt" 2>&1
+done
+
+# 键盘/触控板 HID 报告描述符（后续输入驱动必需）
+for d in /sys/bus/i2c/devices/*/; do
+  echo "== $d" >> i2c-hid.txt; ls -la "$d" >> i2c-hid.txt
+done
+sudo hexdump -C /sys/bus/hid/drivers/i2c-hid/*/report_descriptor >> i2c-hid.txt 2>/dev/null
+
+# 触摸屏确认（重点：DT 写 0x09，真机在 0x34）
+sudo dmesg | grep -i -E "touch|1fd2|hid" > touchscreen.txt
+
+# 音频拓扑
+cat /proc/asound/cards > audio-cards.txt
+aplay -l >> audio-cards.txt
+
+# 电池/电源（供 power area 参考）
+upower -d > upower.txt
+cat /sys/class/power_supply/BAT*/uevent > battery.txt 2>/dev/null
+```
+
+把以上产物一起打包。
+
+### P1 - 引导/固件信息
+
+- **UEFI 版本**（BIOS setup 首页照片即可）
+- 首次引导 UniXNU 时的照片 + `EFI/UniXNU/yoga-boot.log`（部署方式见下）
+- UEFI shell 里 `dh` 与 `memmap` 输出照片（如方便）
+
+### 如何提交 / How to submit
+
+1. **公开材料**（dmesg、EDID、DTS dump、日志、哈希、照片）：开 issue，用 **Device info** 模板
+   （[.github/ISSUE_TEMPLATE/device-info.md](.github/ISSUE_TEMPLATE/device-info.md)），中文英文均可。
+2. **固件二进制**（DriverStore 提取产物）：不在公开渠道传播。联系仓库 owner（issue 里说一句
+   "我有固件"，我们会给你私密上传方式），仓库只登记哈希与用途。
+3. **首次引导测试**：下载 Actions 的 `latitude-7455-usb-root-esp` 工件，按 README（即将补充）
+   部署到外置 U 盘 FAT32 ESP，开机按 F12 选 USB 引导，拍照/录像回来。**全程不写内置盘。**
+
+## Repository layout
+
+| Path | Contents |
+| --- | --- |
+| [board.toml](board.toml) | Format 2 board definition（组件、内核参数、ADT、payload） |
+| [dts/latitude_7455.dts](dts/latitude_7455.dts) | Stage 1 设备树（hamoa SoC 子集） |
+| [configs/latitude_7455_macos_defconfig](configs/latitude_7455_macos_defconfig) | 内核 defconfig |
+| [patches/](patches/) | XNU/ArmCpu 补丁序列（继承自 X1E 基线，SoC 级） |
+| [tools/](tools/) | 打包、部署、日志解码（继承，板名已适配） |
+| [porting.toml](porting.toml) | Format 2 移植记录（13 area，全部 planned，诚实记录） |
+| [.github/workflows/stage1-kernel.yml](.github/workflows/stage1-kernel.yml) | 主构建链 |
+
+## Attribution & relationship
+
+- **[ccmd16/UniXNU-yoga-slim7x](https://github.com/ccmd16/UniXNU-yoga-slim7x)** — Stage 1 基线的
+  来源：板卡结构、XNU 补丁序列、USB 根运行时、打包与部署工具全部继承自此，本仓库只替换板卡
+  身份（DTS / defconfig / payload）并按 thena 设备树重写移植记录。所有实质性脚本与补丁的著作权
+  归原作者，见 [NOTICE.md](NOTICE.md)。
+- **[mcclory/ubuntu-latitude-7455](https://github.com/mcclory/ubuntu-latitude-7455)** — 本机 Linux
+  事实来源：触摸屏地址、固件提取坑、亮度 bug、设备矩阵。
+- **[UniXNU](https://github.com/UniXNU/UniXNU)** 及其 sm8750 / sheng 组件上游。
+
+> 仓库名建议：GitHub Settings → Rename 把前导短横线去掉（`-UniXNU-latitude-7455` →
+> `UniXNU-latitude-7455`），与生态内 `UniXNU-<device>` 命名一致，旧 URL 会自动重定向。
+> 注意：本 README 徽章已按无前导横线的新名字书写，改名后即可生效。
+
+## Safety & scope
+
+- Stage 1 只从**外置 USB** 的 FAT32 ESP 引导，不触碰内置 NVMe、不修改 Windows 引导项。
+- 仓库不包含任何 Apple、Qualcomm 或戴尔的专有二进制；macOS 镜像由 CI 按官方公开渠道拉取，
+  固件由贡献者自备。
