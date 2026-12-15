@@ -160,10 +160,6 @@ cat /sys/class/power_supply/BAT*/uevent > battery.txt 2>/dev/null
   事实来源：触摸屏地址、固件提取坑、亮度 bug、设备矩阵。
 - **[UniXNU](https://github.com/UniXNU/UniXNU)** 及其 sm8750 / sheng 组件上游。
 
-> 仓库名建议：GitHub Settings → Rename 把前导短横线去掉（`-UniXNU-latitude-7455` →
-> `UniXNU-latitude-7455`），与生态内 `UniXNU-<device>` 命名一致，旧 URL 会自动重定向。
-> 注意：本 README 徽章已按无前导横线的新名字书写，改名后即可生效。
-
 ## Safety & scope
 
 - Stage 1 只从**外置 USB** 的 FAT32 ESP 引导，不触碰内置 NVMe、不修改 Windows 引导项。
