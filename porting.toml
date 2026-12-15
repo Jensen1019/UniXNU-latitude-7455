@@ -14,7 +14,7 @@ summary = "Dell Latitude 7455 (X1E-80-100, Adreno X1-85): Stage 1 Format 2 macOS
 id = "configuration"
 status = "planned"
 components = ["ArmDTPlatform", "ArmCpu", "SoftwareAES", "XnuPrelink", "DarwinBoot"]
-paths = ["patches/xnu/series", "patches/xnu/yoga-macos-startup.patch", "board.toml", "feeds.toml", "configs/**", ".github/**", ".gitignore", "scripts/build-yoga-stage1-stubs.py", "patches/xnu/macos-4k-stack-alignment.patch"]
+paths = ["patches/xnu/series", "patches/xnu/yoga-macos-startup.patch", "board.toml", "feeds.toml", "configs/**", ".github/**", ".gitignore", "local.toml.example", "scripts/build-yoga-stage1-stubs.py", "patches/xnu/macos-4k-stack-alignment.patch"]
 inputs = [
     "Dell Latitude 7455 (Qualcomm Snapdragon X Elite X1E-80-100, 12x Oryon v1, Adreno X1-85 0x43050c01, up to 32 GiB RAM, stock ARM64 UEFI + GOP).",
     "Mainline Linux device files arch/arm64/boot/dts/qcom/x1e80100-dell-latitude-7455.dts and x1-dell-thena.dtsi as board evidence.",
