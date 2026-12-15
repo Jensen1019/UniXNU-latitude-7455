@@ -29,6 +29,7 @@ procedure = [
     "Let .github/workflows/stage1-kernel.yml build the full Stage 1 USB root ESP on every push to main."
 ]
 findings = [
+    "CI fix: the prelink closure check required the canonical bundle id com.apple.iokit.IOStorageFamily; a miscased copy of the inherited heredoc failed the first full build after a healthy 0-unresolved prelink (run 49594685949).",
     "The Stage 1 board differs from the Yoga baseline only in board identity (name, DTS, defconfig, payload volume/title) and the X1E-80-100 SoC string; all SoC-level patches (hamoa-series) apply unchanged.",
     "The SM8750 Oryon kernel fragment and the Sm8550Platform kit pin from the Yoga repository are reused because X1E-80-100 is the same die family as X1E-78-100 (12 cores, three clusters, same GIC layout).",
     "The thena DTSI keeps keyboard@5 and touchpad@2c on i2c0 with HID descriptor register 0x20, different from the Yoga Slim 7x addresses; Stage 1 does not describe them yet.",
@@ -382,6 +383,7 @@ procedure = [
     "Run the stage1-kernel.yml workflow end-to-end and download the artifact zip for deployment."
 ]
 findings = [
+    "CI fix: stage1-kernel.yml now matches the upstream yoga workflow closure check verbatim; confirmed against ccmd16 baseline run 49357589201 logs.",
     "The packer, deploy script and log reader are inherited from the Yoga baseline with only the DTS path, DTB name and artifact names changed."
 ]
 completion = [
