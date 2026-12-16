@@ -57,6 +57,45 @@ Board facts 的出处：主线 Linux
 
 本地不需要任何构建环境；仓库严格 CI-only。
 
+## 现在能不能安装？/ Can I install it now?
+
+**分两档，请对号入座：**
+
+| 能力 | 现在 | 说明 |
+| --- | --- | --- |
+| 外置 USB 引导试验（看 UniXNU 菜单、看内核日志） | ✅ 可以 | 用 Actions 工件即可，5 分钟准备，**不写内置盘**。这是当前最需要的贡献 |
+| 进入 macOS 基础系统（USB 根 + APFS） | ⚠️ 流程完整但未验证 | 需要额外构建 USB 根媒体（见下文阶段 B），Dell 上没人跑过 |
+| 装到内置 NVMe / 日常使用 | ❌ 不能 | 没有输入驱动、没有 GPU 加速、没有电池报告；Stage 1 范围不含这些 |
+
+> 工件绑定 macOS 27.3 `26C5035r`，**7 天后过期**；需要时在 Actions 里 re-run 即可。所有实验只碰外置 USB，内置盘与 Windows 引导项保持不动。
+
+### 阶段 A — 只验证引导（推荐所有机主先做，5 分钟）
+
+1. 准备一个 U 盘（≥ 1 GB），在 Windows 上用 `diskpart` 建 **GPT + FAT32** 分区（分区类型设为 EFI System），或直接用 Rufus 生成空白的 GPT/FAT32 盘。
+2. 解压 `latitude-7455-usb-root-esp.zip` 到该 FAT32 分区**根目录**，保持相对路径（应有 `EFI/BOOT/BOOTAA64.EFI`、`EFI/UniXNU/…`、`manifest.json`）。
+3. 开机按 **F12**，选 USB 设备引导，进入 UniXNU 菜单（两项：「UniXNU macOS 27.3 (Latitude 7455)」与「Restart」）。
+4. 选第一项。控制台会开始打印内核早期日志（`vc-text=1`）。**Stage 1 没有可挂载的根卷，预期在内核启动后半段 panic** —— 这不是失败，是我们要的第一份数据。
+5. 回传：屏幕照片/录像 + U 盘上的 `EFI/UniXNU/yoga-boot.log`（如果生成）。
+
+这一步能回答三个关键未知数：UEFI 交给 DarwinBoot 时是否在 EL2、内存图是否与 Yoga 基线一致、内核能否在 X1E-80-100 上跑到 root mount。
+
+### 阶段 B — 完整 USB 根（阶段 A 通过后再做）
+
+目的：把 macOS SystemOS/Data 放到外置盘的**连续分区**上，让 `ShengUfs` 源存储运行时挂载根卷。
+流程与工具全部继承自验证过的 Yoga 基线（`tools/build-usb-root.py`、`tools/deploy-usb-root.ps1`），
+**但从未在 Latitude 7455 上执行过**：
+
+1. 同一块 USB 盘：**exFAT 数据分区 + FAT32 ESP**（512 字节逻辑扇区、GPT）。
+2. 从 26C5035r IPSW 解出三个窗口镜像放到 exFAT 分区：`plain/141-22233-021.dmg`（OS）、
+   `plain/141-22145-021.dmg`（SystemOS）、`restore/141-22106-021.dmg`（App），并准备对应 root pins。
+3. `python3 tools/build-usb-root.py` 生成 `root-windows.img` 与 `usb-media-layout.json`（要求连续 extent）。
+4. Windows PowerShell：`.\deploy-usb.ps1 -Bundle <esp.zip> -DataDrive <盘符> -EspId <ESP 分区 GUID> -Revision <提交短哈希>`，
+   脚本会校验 exFAT/FAT32 归属、连续 extent、逐文件回读哈希后才切换菜单。
+5. 结果与日志回传方式同阶段 A。
+
+> 该阶段的每一步都有脚本内自校验（卷身份、GUID、连续块、读回校验）。任何校验拒绝都不是 bug，
+> 是防止写错盘；把报错原文发 issue 即可。
+
 ## 设备信息采集指南 / Device information collection guide
 
 以下按**优先级**列出我们需要的材料。原则：**任何人在自己机器上合法采集、非公开的固件只走私密渠道，公开 issue 里只发哈希与日志。**
@@ -126,7 +165,7 @@ cat /sys/class/power_supply/BAT*/uevent > battery.txt 2>/dev/null
 ### P1 - 引导/固件信息
 
 - **UEFI 版本**（BIOS setup 首页照片即可）
-- 首次引导 UniXNU 时的照片 + `EFI/UniXNU/yoga-boot.log`（部署方式见下）
+- 首次引导 UniXNU 时的照片 + `EFI/UniXNU/yoga-boot.log`（部署方式见上文 [阶段 A](#阶段-a--只验证引导推荐所有机主先做5-分钟)）
 - UEFI shell 里 `dh` 与 `memmap` 输出照片（如方便）
 
 ### 如何提交 / How to submit
@@ -135,8 +174,8 @@ cat /sys/class/power_supply/BAT*/uevent > battery.txt 2>/dev/null
    （[.github/ISSUE_TEMPLATE/device-info.md](.github/ISSUE_TEMPLATE/device-info.md)），中文英文均可。
 2. **固件二进制**（DriverStore 提取产物）：不在公开渠道传播。联系仓库 owner（issue 里说一句
    "我有固件"，我们会给你私密上传方式），仓库只登记哈希与用途。
-3. **首次引导测试**：下载 Actions 的 `latitude-7455-usb-root-esp` 工件，按 README（即将补充）
-   部署到外置 U 盘 FAT32 ESP，开机按 F12 选 USB 引导，拍照/录像回来。**全程不写内置盘。**
+3. **首次引导测试**：下载 Actions 的 `latitude-7455-usb-root-esp` 工件，按上文
+   [阶段 A](#阶段-a--只验证引导推荐所有机主先做5-分钟) 部署到外置 U 盘 FAT32 ESP，开机按 F12 选 USB 引导，拍照/录像回来。**全程不写内置盘。**
 
 ## Repository layout
 
