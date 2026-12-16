@@ -29,6 +29,7 @@ procedure = [
     "Let .github/workflows/stage1-kernel.yml build the full Stage 1 USB root ESP on every push to main."
 ]
 findings = [
+    "Release flow: stage1-kernel.yml also runs on v* tags (contents: write) and publishes a pre-release with the ESP zip, SHA256SUMS, prelinked kernel, prelink report and a logs tarball, so contributors can download without a GitHub login.",
     "CI: the NativeMetal GPU addon stage now runs with continue-on-error, so a failure of that optional stage no longer blocks the ESP; the run summary records its outcome (stage1-kernel.yml, run 49690796962).",
     "CI cache fix: the XNU-object cache saved by a successful run was incomplete (missing build/xnu/ios-obj/.../iokit/DEVELOPMENT) while its .cache/xnu-work marker told the builder to skip the bootstrap pass, failing the ArmDTPlatform component build; bumped the cache key to latitude-xnu-v2 to force one clean rebuild (run 49676135555 diagnosis).",
     "CI fix: the prelink closure check required the canonical bundle id com.apple.iokit.IOStorageFamily; a miscased copy of the inherited heredoc failed the first full build after a healthy 0-unresolved prelink (run 49594685949).",
@@ -385,6 +386,7 @@ procedure = [
     "Run the stage1-kernel.yml workflow end-to-end and download the artifact zip for deployment."
 ]
 findings = [
+    "Release assets are produced by the same run that builds them: the tag-triggered job uploads latitude-7455-usb-root-esp.zip (176 MB) plus SHA256SUMS, kernel.prelinked.macho, prelink-report.json and a logs tarball to the pre-release; RELEASE-NOTES-STAGE1.md is the bilingual release body.",
     "CI fix: the Mesa build tree was cached but its generated Meson cross file tree/build/mesa-tu-macos27.cross was not, so a cache hit failed with FileNotFoundError on that path (run 49690796962); the cache now stores the cross file and the key moved to latitude-nativemetal-v3 to rebuild the tree once cleanly.",
     "The GPU addon is optional at packaging time: pack-stage1-esp.py receives --gpu-addon and the owner TrustCache only when the addon step succeeded, otherwise it packs the baseline TrustCache (no owner module) and the ESP stays deployable without Adreno acceleration.",
     "CI cache key bumped to v2 in stage1-kernel.yml; the build compiles from scratch once and re-saves a consistent object tree. Keep the v1 cache untouched as a fallback if v2 ever regresses.",

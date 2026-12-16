@@ -3,10 +3,11 @@ name: Latitude 7455 (macOS 27.3 USB root ESP)
 on:
   push:
     branches: [main]
+    tags: ['v*']
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 env:
   HOMEBREW_NO_AUTO_UPDATE: 1
@@ -277,6 +278,32 @@ jobs:
           path: stage1-out/logs/
           if-no-files-found: ignore
           retention-days: 7
+
+      - name: Publish the pre-release for a version tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          cd stage1-out
+          shasum -a 256 latitude-7455-usb-root-esp.zip > SHA256SUMS
+          assets=(latitude-7455-usb-root-esp.zip SHA256SUMS)
+          if [[ -f ../prelink-out/kernel.prelinked.macho ]]; then
+            cp ../prelink-out/kernel.prelinked.macho ../prelink-out/prelink-report.json .
+            shasum -a 256 kernel.prelinked.macho >> SHA256SUMS
+            assets+=(kernel.prelinked.macho prelink-report.json)
+          fi
+          if [[ -d logs && -n "$(ls -A logs)" ]]; then
+            tar -czf latitude-7455-usb-root-logs.tar.gz logs
+            shasum -a 256 latitude-7455-usb-root-logs.tar.gz >> SHA256SUMS
+            assets+=(latitude-7455-usb-root-logs.tar.gz)
+          fi
+          gh release create "$TAG" "${assets[@]}" \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "Latitude 7455 Stage 1 USB root ESP (macOS 27.3, 26C5035r)" \
+            --notes-file ../UniXNU-latitude-7455/RELEASE-NOTES-STAGE1.md \
+            --prerelease --verify-tag
 
       - name: Upload the prelinked macOS kernel and binding report
         if: steps.prelink.outcome == 'success'
