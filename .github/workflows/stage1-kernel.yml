@@ -194,22 +194,35 @@ jobs:
             ~/.cargo/git
             UniXNU/out/latitude-7455/macos-27.3-26C5035r/latitude_7455_macos/tree/build/native-metal-v2/target
             UniXNU/out/latitude-7455/macos-27.3-26C5035r/latitude_7455_macos/tree/build/mesa-tu-macos27
-          key: latitude-nativemetal-v2-macos27-${{ hashFiles('UniXNU-latitude-7455/tools/build-yoga-gpu-addon-ci.py') }}
+            UniXNU/out/latitude-7455/macos-27.3-26C5035r/latitude_7455_macos/tree/build/mesa-tu-macos27.cross
+          key: latitude-nativemetal-v3-macos27-${{ hashFiles('UniXNU-latitude-7455/tools/build-yoga-gpu-addon-ci.py') }}
           restore-keys: |
-            latitude-nativemetal-v2-macos27-
+            latitude-nativemetal-v3-macos27-
 
       - name: Build macOS 27.3 UniXNU/NativeMetal (NativeAdrenoMetalV2) GPU addon and extended TrustCache
+        id: gpu_addon
+        continue-on-error: true
         run: |
           set -euo pipefail
           python3 UniXNU-latitude-7455/tools/build-yoga-gpu-addon-ci.py \
             --tree "$UNIXNU_OUT_DIR/tree" \
             --base-trust "$RUNNER_TEMP/yoga.trustcache" \
-            --gpu-addon "$RUNNER_TEMP/yoga-gpuaddon.bin" \
-            --out-trust "$RUNNER_TEMP/yoga-owner.trustcache"
+            --gpu-addon "$RUNNER_TEMP/latitude-gpuaddon.bin" \
+            --out-trust "$RUNNER_TEMP/latitude-owner.trustcache"
 
       - name: Seal and verify the USB root ESP archive
+        env:
+          GPU_ADDON_OUTCOME: ${{ steps.gpu_addon.outcome }}
         run: |
           set -euo pipefail
+          trust_args=(--trust-cache "$RUNNER_TEMP/yoga.trustcache")
+          addon_args=()
+          if [[ "$GPU_ADDON_OUTCOME" == "success" && -f "$RUNNER_TEMP/latitude-gpuaddon.bin" ]]; then
+            trust_args=(--trust-cache "$RUNNER_TEMP/latitude-owner.trustcache")
+            addon_args=(--gpu-addon "$RUNNER_TEMP/latitude-gpuaddon.bin")
+          else
+            echo "GPU addon unavailable (outcome: ${GPU_ADDON_OUTCOME:-unknown}); packaging the baseline TrustCache without the addon."
+          fi
           python3 UniXNU-latitude-7455/tools/pack-stage1-esp.py \
             --unixnu-root UniXNU \
             --device-root UniXNU-latitude-7455 \
@@ -218,18 +231,23 @@ jobs:
             --kernel "$UNIXNU_OUT_DIR/kernel/kernel.macho" \
             --root-policies "$UNIXNU_OUT_DIR/tree/build/sheng-source-storage/root-policies.bin" \
             --data-seed "$RUNNER_TEMP/yoga-data.dbr" \
-            --trust-cache "$RUNNER_TEMP/yoga-owner.trustcache" \
-            --gpu-addon "$RUNNER_TEMP/yoga-gpuaddon.bin" \
+            "${trust_args[@]}" \
+            "${addon_args[@]}" \
             --output-dir stage1-out
           mkdir -p stage1-out/logs
           find "$UNIXNU_OUT_DIR/logs" -maxdepth 2 -name '*.log' -exec cp {} stage1-out/logs/ \; || true
 
-      - name: Record the macOS prelink result
+      - name: Record the macOS prelink and GPU addon results
         if: always()
         env:
           PRELINK_OUTCOME: ${{ steps.prelink.outcome }}
+          GPU_ADDON_OUTCOME: ${{ steps.gpu_addon.outcome }}
         run: |
           printf 'macOS kernel prelink result `%s`\n' "$PRELINK_OUTCOME" >> "$GITHUB_STEP_SUMMARY"
+          printf 'NativeMetal GPU addon result `%s`\n' "$GPU_ADDON_OUTCOME" >> "$GITHUB_STEP_SUMMARY"
+          if [[ "$GPU_ADDON_OUTCOME" != "success" ]]; then
+            printf 'The ESP was packed with the baseline TrustCache and no GPU addon.\n' >> "$GITHUB_STEP_SUMMARY"
+          fi
           if [[ -n "${UNIXNU_OUT_DIR:-}" && -f "$UNIXNU_OUT_DIR/logs/prelink.log" ]]; then
             mkdir -p stage1-out/logs
             cp "$UNIXNU_OUT_DIR/logs/prelink.log" stage1-out/logs/prelink.log
