@@ -63,7 +63,7 @@ Board facts 的出处：主线 Linux
 
 | 能力 | 现在 | 说明 |
 | --- | --- | --- |
-| 外置 USB 引导试验（看 UniXNU 菜单、看内核日志） | ✅ 可以 | 从 [Releases](../../releases) 下载预发布包（免登录、长期保存），或取 Actions 工件，5 分钟准备，**不写内置盘**。这是当前最需要的贡献 |
+| 外置 USB 引导试验（看 UniXNU 菜单、看内核日志） | ✅ 可以 | 从 [Releases](https://github.com/haol666/UniXNU-latitude-7455/releases) 下载预发布包（免登录、长期保存），或取 Actions 工件，5 分钟准备，**不写内置盘**。这是当前最需要的贡献 |
 | 进入 macOS 基础系统（USB 根 + APFS） | ⚠️ 流程完整但未验证 | 需要额外构建 USB 根媒体（见下文阶段 B），Dell 上没人跑过 |
 | 装到内置 NVMe / 日常使用 | ❌ 不能 | 没有输入驱动、没有 GPU 加速、没有电池报告；Stage 1 范围不含这些 |
 
