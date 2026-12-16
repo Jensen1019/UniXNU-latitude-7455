@@ -134,9 +134,9 @@ jobs:
             UniXNU/out/latitude-7455/macos-27.3-26C5035r/latitude_7455_macos/tree/.cache/fakeroot
             UniXNU/out/latitude-7455/macos-27.3-26C5035r/latitude_7455_macos/tree/.cache/xnu-work
             UniXNU/out/latitude-7455/macos-27.3-26C5035r/latitude_7455_macos/xnu-inputs.json
-          key: latitude-xnu-v1-6f346bb4-${{ hashFiles('UniXNU-latitude-7455/feeds.toml', 'UniXNU-latitude-7455/configs/latitude_7455_macos_defconfig', 'UniXNU-latitude-7455/patches/**') }}
+          key: latitude-xnu-v2-6f346bb4-${{ hashFiles('UniXNU-latitude-7455/feeds.toml', 'UniXNU-latitude-7455/configs/latitude_7455_macos_defconfig', 'UniXNU-latitude-7455/patches/**') }}
           restore-keys: |
-            latitude-xnu-v1-6f346bb4-
+            latitude-xnu-v2-6f346bb4-
 
       - name: Build the Latitude USB System and Data kernel
         working-directory: UniXNU
