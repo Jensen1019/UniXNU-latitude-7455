@@ -123,6 +123,7 @@ procedure = [
     "Confirm console text renders through the GOP extent at the first boot."
 ]
 findings = [
+    "Synced scripts/build-yoga-display.py from ccmd16/UniXNU-yoga-slim7x 2ad5ffd9a88fc9cc5e6eb3a124ef29a65edeb5f5 (08ca574 and ff7aa8e): NativeLegacyDisplay accepts 2-plane b3a8 XR10 swaps, derives the plane-0 stride and converts plane 0 to BGRA8888 for the GOP scanout. On the Yoga baseline this kept WindowServer alive and submitting swaps. The patch targets match GopFramebuffer 632d260efe314b07a481d260367b4d4984a2c4b2, which this repository pins too. Hardware: NOT RUN on Latitude 7455 (panel 2560x1600 against 2944x1840 on the Yoga).",
     "On Linux the dp_aux_backlight device exists with max_brightness 0 (brightness broken, LP #2159387 family); Stage 1 does not attempt backlight control, and GopFramebuffer scanout does not depend on it.",
     "The thena DTSI drives the panel with enable-gpios tlmm 74 and vreg_edp_3p3, where the fixed regulator has regulator-boot-on but not regulator-always-on; keep this difference in mind when display mode-set work starts.",
     "The Dell GOP resolution (2560x1600) differs from the Yoga panel (2944x1840); all GopFramebuffer behavior is resolution-independent per the baseline."
@@ -136,7 +137,9 @@ limits = [
 next_action = [
     "Photo of the first console output on the internal panel."
 ]
-evidence = []
+evidence = [
+  { kind = "host", revision = "2ad5ffd9a88fc9cc5e6eb3a124ef29a65edeb5f5", command = "git diff --numstat dc3acb43c27f25022a681c5d2a21a01e3b1db4f2 -- scripts/build-yoga-display.py", reference = "https://github.com/ccmd16/UniXNU-yoga-slim7x/compare/7ede8b40295352511210f9b58696c49cd089a141...2ad5ffd9a88fc9cc5e6eb3a124ef29a65edeb5f5", result = "81 insertion(s), 0 deletion(s) in scripts/build-yoga-display.py: nativeXr10, nativeEffectiveStride and convertXr10Rows with their validateSwap and transfer call sites; the file equals ccmd16/UniXNU-yoga-slim7x at 2ad5ffd9a88fc9cc5e6eb3a124ef29a65edeb5f5." },
+]
 
 [[area]]
 id = "storage"
@@ -153,6 +156,7 @@ procedure = [
     "Deploy the latitude-7455-usb-root-esp artifact to a FAT32 ESP on an external USB disk, boot it, and verify APFS mounts through the USB block path."
 ]
 findings = [
+    "Synced package/yoga-usb/YogaAdrenoRuntime.cpp from ccmd16/UniXNU-yoga-slim7x 2ad5ffd9a88fc9cc5e6eb3a124ef29a65edeb5f5 (GPU IRQ and diagnostics only): the USB storage, root, data overlay and data journal sources are untouched, as in the Yoga record for c09c433.",
     "Linux runs the same NVMe (pcie6a) and USB stack from first boot on this board, so the UniXNU USB storage path inherited from Yoga has a good chance to work unchanged.",
     "The field notes report USB-C PD charging at 29-32 W on both ports, so an externally powered USB root disk is not required."
 ]
@@ -165,7 +169,9 @@ limits = [
 next_action = [
     "Get the first USB root boot log showing the root storage return line."
 ]
-evidence = []
+evidence = [
+  { kind = "host", revision = "2ad5ffd9a88fc9cc5e6eb3a124ef29a65edeb5f5", command = "git diff --numstat dc3acb43c27f25022a681c5d2a21a01e3b1db4f2 -- package/yoga-usb/YogaAdrenoRuntime.cpp", reference = "https://github.com/ccmd16/UniXNU-yoga-slim7x/compare/7ede8b40295352511210f9b58696c49cd089a141...2ad5ffd9a88fc9cc5e6eb3a124ef29a65edeb5f5", result = "94 insertion(s), 1 deletion(s) in package/yoga-usb/YogaAdrenoRuntime.cpp, all inside the Adreno runtime; YogaUsbTransport.cpp, YogaDataJournal.h, YogaDataOverlay.h, YogaIsc.h and SourceStorage.cpp are unchanged." },
+]
 
 [[area]]
 id = "gpu"
@@ -183,6 +189,8 @@ procedure = [
     "Build the GPU addon with tools/build-yoga-gpu-addon-ci.py in CI and package it as kernel.macho.gpuaddon."
 ]
 findings = [
+    "Stage B first boot on a Latitude 7455 (2026-12-23, CI bundle of dc3acb43c27f25022a681c5d2a21a01e3b1db4f2): every WindowServer instance opened AGXAccelerator (type=16711 result=0), ran with marks=0 and no swap, and aborted with status 0x6 reason 2:6 after 30.4 to 30.7 s, 19 times in 3773 s (panic=0). This repository was imported from ccmd16/UniXNU-yoga-slim7x at 7ede8b40295352511210f9b58696c49cd089a141, the state whose WindowServer SIGABRT loop that repository fixed in c09c433, 1d21b6e, 9a9a007 and 9a5a6e7: NativeAdrenoMetalV2 answered newTextureWithDescriptor:iosurface:plane: with nil for XR10 pixel formats (iosurface_unsupported_fmt_or_dims mtlFmt=550). The plugin of that bundle (kernel.macho.gpuaddon, NativeAdrenoMetal sha256 79994ff582b330169d7640971426e28a40e6b78b1da0af115910fb8751608746) still holds iosurface_unsupported_fmt_or_dims and lacks iosurface_xr10_compat.",
+    "Synced package/yoga-usb/YogaAdrenoRuntime.cpp and tools/build-yoga-gpu-addon-ci.py from ccmd16/UniXNU-yoga-slim7x 2ad5ffd9a88fc9cc5e6eb3a124ef29a65edeb5f5: X1E SPI 300 IRQ, X1-85 pm4-a740 emitter fast paths, method and nmv2-err diagnostics, BGR10A2 and XR10 capabilities withheld, XR10 formats 550..555 mapped. The NativeMetal pin (aaaa1f9b3eea57bfb38d30433fcd37c8b524a5e9) and the CI source pins are the same in both repositories. Hardware: NOT RUN with this change on Latitude 7455; the WindowServer crash reports of the first boot were not recovered because no data journal was enabled.",
     "The GPU registers, SPIs, SIDs and the gen70500 firmware are identical to the Yoga Slim 7x because it is the same X1-85 core; only the ZAP shader blob is board-specific and Dell needs its own driver-store copy.",
     "The iris video firmware qcvss8380.mbn on this board is also Dell-branded (dell/latitude-7455/) per the thena DTSI firmware-name properties."
 ]
@@ -196,7 +204,9 @@ limits = [
 next_action = [
     "Collect qcdxkmsuc8380.mbn from a Latitude 7455 DriverStore backup and record its SHA-256 in proprietary-files.txt."
 ]
-evidence = []
+evidence = [
+  { kind = "device", revision = "dc3acb43c27f25022a681c5d2a21a01e3b1db4f2", command = "python3 tools/read-yoga-boot-log.py kernel-boot-log.bin", reference = "https://github.com/ccmd16/UniXNU-yoga-slim7x/compare/7ede8b40295352511210f9b58696c49cd089a141...2ad5ffd9a88fc9cc5e6eb3a124ef29a65edeb5f5", result = "Latitude 7455 Stage B first boot from USB (CI bundle of dc3acb43c27f25022a681c5d2a21a01e3b1db4f2; kernel-boot-log.bin sha256 b0bea0d594a8b1e9160be4585789ddcf2285327fc71beb41074014a0c9f09709, snapshot 537, panic=0, 3773 s): exec pid 1 launchd at 10.23 s, loginwindow and WindowServer at 23.7 s and 23.8 s, then 19 WindowServer exits with status 0x6 reason 2:6, each 30.4 to 30.7 s after its exec; Yoga GPU live open=23/23/22 name=22(WindowServer) marks=0, Yoga FB vsync=0 validated=0, root reads 62046 with errors=0 failures=0." },
+]
 
 [[area]]
 id = "memory"
@@ -386,6 +396,7 @@ procedure = [
     "Run the stage1-kernel.yml workflow end-to-end and download the artifact zip for deployment."
 ]
 findings = [
+    "Synced tools/build-yoga-gpu-addon-ci.py from ccmd16/UniXNU-yoga-slim7x 2ad5ffd9a88fc9cc5e6eb3a124ef29a65edeb5f5: steps 5 to 7 patch the pinned NativeMetal checkout for Adreno X1-85 (pm4-a740 emitter chip_id checks), mirror nm_v2_oslog_err into /private/var/tmp/NativeAdrenoMetal.cache/nmv2-err.log, withhold BGR10A2 and XR10 capabilities and map XR10 pixel formats 550..555. CI rebuilds the addon, the 4-module trust cache and the prelinked kernel; nothing is patched into the shipped binaries by hand.",
     "Release assets are produced by the same run that builds them: the tag-triggered job uploads latitude-7455-usb-root-esp.zip (176 MB) plus SHA256SUMS, kernel.prelinked.macho, prelink-report.json and a logs tarball to the pre-release; RELEASE-NOTES-STAGE1.md is the bilingual release body.",
     "CI fix: the Mesa build tree was cached but its generated Meson cross file tree/build/mesa-tu-macos27.cross was not, so a cache hit failed with FileNotFoundError on that path (run 49690796962); the cache now stores the cross file and the key moved to latitude-nativemetal-v3 to rebuild the tree once cleanly.",
     "The GPU addon is optional at packaging time: pack-stage1-esp.py receives --gpu-addon and the owner TrustCache only when the addon step succeeded, otherwise it packs the baseline TrustCache (no owner module) and the ESP stays deployable without Adreno acceleration.",
@@ -402,5 +413,7 @@ limits = [
 next_action = [
     "Deploy the first artifact on a contributor machine."
 ]
-evidence = []
+evidence = [
+  { kind = "host", revision = "2ad5ffd9a88fc9cc5e6eb3a124ef29a65edeb5f5", command = "git diff --numstat dc3acb43c27f25022a681c5d2a21a01e3b1db4f2 -- tools/build-yoga-gpu-addon-ci.py", reference = "https://github.com/ccmd16/UniXNU-yoga-slim7x/compare/7ede8b40295352511210f9b58696c49cd089a141...2ad5ffd9a88fc9cc5e6eb3a124ef29a65edeb5f5", result = "71 insertion(s), 0 deletion(s) in tools/build-yoga-gpu-addon-ci.py; the file, scripts/build-yoga-display.py and package/yoga-usb/YogaAdrenoRuntime.cpp equal ccmd16/UniXNU-yoga-slim7x at 2ad5ffd9a88fc9cc5e6eb3a124ef29a65edeb5f5 byte for byte." },
+]
 

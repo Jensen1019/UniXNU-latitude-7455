@@ -169,6 +169,77 @@ def patch_nativemetal_for_x185(nm: Path) -> None:
         '        (chip_id == NM_AIR_CHIP_ADRENO_750 ||\n'
         '         (is_a740_gen2 && a740_preamble_consts_enabled()))) {',
     )
+    # 5. pm4-a740 emitter: treat Adreno X1-85 (a7xx_gen2) identically to A740 for UBWC/SYSMEM/FastSync fast paths.
+    emitter_path = nm / 'cpp/pm4-a740/src/emitter.cpp'
+    em_text = emitter_path.read_text()
+    em_old = 'limits.chip_id == NM_ADRENO740_CHIP_ID'
+    em_new = '(limits.chip_id == NM_ADRENO740_CHIP_ID || limits.chip_id == NM_ADRENO_X185_CHIP_ID)'
+    if em_new not in em_text:
+        em_count = em_text.count(em_old)
+        if em_count < 8:
+            raise SystemExit(f'Expected >=8 chip_id checks in {emitter_path}, found {em_count}')
+        emitter_path.write_text(em_text.replace(em_old, em_new))
+        print(f'Patched {em_count} A740_GEN2 chip_id checks in emitter.cpp', flush=True)
+    # 6. Mirror nm_v2_oslog_err into plain ASCII inside the sandbox-writable shader cache dir so host analysis sees exact Metal errors without tracev3 LZBITMAP decoding.
+    replace_once(
+        nm / 'objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm',
+        '    // Driver messages carry formats, sizes, selectors and error text only, so they are public.\n'
+        '    os_log(nm_v2_os_log(), "nmv2-err #%u: %{public}s", seq, msg);\n'
+        '}',
+        '    // Driver messages carry formats, sizes, selectors and error text only, so they are public.\n'
+        '    os_log(nm_v2_os_log(), "nmv2-err #%u: %{public}s", seq, msg);\n'
+        '    (void)mkdir("/private/var/tmp/NativeAdrenoMetal.cache", 0777);\n'
+        '    int fd = open("/private/var/tmp/NativeAdrenoMetal.cache/nmv2-err.log", O_WRONLY | O_CREAT | O_APPEND, 0666);\n'
+        '    if (fd >= 0) {\n'
+        '        char line[640];\n'
+        '        int ln = snprintf(line, sizeof(line), "NMV2ERR pid=%d seq=%u: %s\\n", (int)getpid(), seq, msg);\n'
+        '        if (ln > 0) { ssize_t nw = write(fd, line, (size_t)(ln < (int)sizeof(line) ? ln : (int)sizeof(line) - 1)); (void)nw; }\n'
+        '        close(fd);\n'
+        '    }\n'
+        '}',
+    )
+    # 7. Withhold 10-bit/XR10 capabilities matching AdrenoMetal NativeMetalCapabilities.rs so macOS 27.3
+    # WindowServer prefers 8-bit BGRA scanout, and ALSO map XR10 pixel formats (550..555) in
+    # nm_v2_map_mtl_pixel_format() + plane-1 R8Unorm so if SkyLight still wraps an XR10 / 'b3a8'
+    # composite destination IOSurface, it never receives nil / SIGABRT.
+    replace_once(
+        nm / 'objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm',
+        '- (BOOL)supportsBGR10A2 { return YES; }\n'
+        '- (BOOL)supportsExtendedXR10Formats { return YES; }',
+        '- (BOOL)supportsBGR10A2 { return NO; }\n'
+        '- (BOOL)supportsExtendedXR10Formats { return NO; }\n'
+        '- (BOOL)isRGB10A2GammaSupported { return NO; }',
+    )
+    replace_once(
+        nm / 'objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm',
+        '    const uint16_t fmt = bindBiPlanarYCbCr ? ycbcrFmt : nm_v2_map_mtl_pixel_format(rawMtlFmt);',
+        '    if (rawMtlFmt >= 550u && rawMtlFmt <= 555u) {\n'
+        '        static std::atomic<uint32_t> sXrLogCount{0u};\n'
+        '        if (sXrLogCount.fetch_add(1u, std::memory_order_relaxed) < 8u) {\n'
+        '            nm_v2_oslog_err("iosurface_xr10_compat mtlFmt=%llu fourcc=0x%08x plane=%lu/%zu bpr=%zu alloc=%zu %lux%lu",\n'
+        '                            (unsigned long long)rawMtlFmt, (unsigned)surfFourCC,\n'
+        '                            (unsigned long)plane, planeCount, bpr, allocSize,\n'
+        '                            (unsigned long)desc.width, (unsigned long)desc.height);\n'
+        '        }\n'
+        '    }\n'
+        '    const uint16_t fmt = bindBiPlanarYCbCr\n'
+        '        ? ycbcrFmt\n'
+        '        : (((rawMtlFmt == 550u || rawMtlFmt == 551u) && plane == 1u)\n'
+        '            ? nm_v2_map_mtl_pixel_format(10u)\n'
+        '            : nm_v2_map_mtl_pixel_format(rawMtlFmt));',
+    )
+    replace_once(
+        nm / 'rust/native-metal-v2-ffi/src/lib.rs',
+        '        325 => PixelFormat::Rgba32Float as u16,         // MTLPixelFormatRGB32Float\n'
+        '        _ => PixelFormat::None as u16,',
+        '        325 => PixelFormat::Rgba32Float as u16,         // MTLPixelFormatRGB32Float\n'
+        '        // Extended XR10 formats (550..555): map 32-bit XR10 (RGB10A8_2P_XR10 plane 0 / BGR10_XR)\n'
+        '        // to Bgr10A2Unorm (4 bpp) and 64-bit BGRA10_XR to Rgba16Float (8 bpp) so WindowServer\n'
+        '        // WSCompositeDestinationCreateWithMetalTexture never gets nil / SIGABRT.\n'
+        '        550 | 551 | 554 | 555 => PixelFormat::Bgr10A2Unorm as u16,\n'
+        '        552 | 553 => PixelFormat::Rgba16Float as u16,\n'
+        '        _ => PixelFormat::None as u16,',
+    )
     print('Patched UniXNU/NativeMetal for Adreno X1-85 (0x43050c01 / Mesa 0xffff43050c01)', flush=True)
 
 
