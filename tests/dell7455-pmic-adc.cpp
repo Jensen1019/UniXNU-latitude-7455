@@ -1,0 +1,245 @@
+#include "Dell7455PmicAdc.h"
+#include <cassert>
+#include <cstdio>
+#include <cstring>
+using namespace dell7455;
+
+static_assert(kAdcSdamVadc == 0x9000 && kAdcSdamThermalMonitor == 0x9100,
+              "DSDT ADC1 and hamoa-pmics.dtsi bases");
+static_assert(kAdcRegSid == 0x4f && kAdcRegConvRequest == 0xe5 && kAdcRegChannelData0 == 0x5c,
+              "ADC5 Gen3 SDAM register offsets");
+static_assert(kAdcRatioMax == 16384 && kAdcInvalidData == 0x8000, "ADC7 constants");
+static_assert(kAdcChannelAmux1Thm == 0x44 && kAdcChannelAmux4Gpio == 0x4d, "100k pull-up channels");
+
+namespace {
+
+struct MockPmic {
+    uint8_t regs[256] = {};
+    uint32_t failReads = 0, failWrites = 0;
+    uint32_t reads = 0, writes = 0;
+    uint16_t lastBase = 0;
+    struct Entry { uint16_t offset; uint8_t value; };
+    Entry log[64] = {};
+    size_t logged = 0;
+
+    static bool read(void *context, uint16_t base, uint16_t offset, uint8_t *bytes, size_t count) {
+        MockPmic &pmic = *static_cast<MockPmic *>(context);
+        pmic.lastBase = base;
+        if (pmic.failReads) {
+            --pmic.failReads;
+            return false;
+        }
+        if (offset + count > sizeof pmic.regs)
+            return false;
+        for (size_t i = 0; i < count; ++i)
+            bytes[i] = pmic.regs[offset + i];
+        ++pmic.reads;
+        return true;
+    }
+
+    static bool write(void *context, uint16_t base, uint16_t offset, const uint8_t *bytes, size_t count) {
+        MockPmic &pmic = *static_cast<MockPmic *>(context);
+        pmic.lastBase = base;
+        if (pmic.failWrites) {
+            --pmic.failWrites;
+            return false;
+        }
+        if (offset + count > sizeof pmic.regs)
+            return false;
+        for (size_t i = 0; i < count; ++i) {
+            pmic.regs[offset + i] = bytes[i];
+            if (pmic.logged < sizeof pmic.log / sizeof pmic.log[0])
+                pmic.log[pmic.logged++] = Entry{static_cast<uint16_t>(offset + i), bytes[i]};
+        }
+        ++pmic.writes;
+        return true;
+    }
+
+    AdcSpmiBus bus() { return AdcSpmiBus{&MockPmic::read, &MockPmic::write, this}; }
+
+    size_t writesOf(uint16_t offset) const {
+        size_t found = 0;
+        for (size_t i = 0; i < logged; ++i)
+            if (log[i].offset == offset)
+                ++found;
+        return found;
+    }
+
+    void handshakeReady() {
+        regs[kAdcRegHandshake] = kAdcHandshakeReady;
+        regs[kAdcRegConvRequest] = 0;
+    }
+
+    void conversionDone(uint16_t code) {
+        regs[kAdcRegStatus1] = kAdcStatus1Eoc;
+        regs[kAdcRegEocStatus] = kAdcEocChannel0;
+        regs[kAdcRegChannelData0] = static_cast<uint8_t>(code);
+        regs[kAdcRegChannelData0 + 1] = static_cast<uint8_t>(code >> 8);
+    }
+};
+
+AdcChannelConfig thermistor() {
+    return AdcChannelConfig{0x01, kAdcChannelAmux1Thm, kAdcCalRatiometric, 0x02, 0x01, 0x02};
+}
+
+// Handshake accepted at atUs, then the seven-byte block and the conversion request.
+void arm(MockPmic &pmic, Adc5Gen3Read &read, uint32_t atUs) {
+    pmic.handshakeReady();
+    assert(read.step(pmic.bus(), atUs) == AdcStatus::Busy);
+}
+
+void testSuccessfulConversionWritesTheDocumentedSequence() {
+    MockPmic pmic;
+    pmic.regs[kAdcRegDigitalParam] = 0xff;  // Fields this conversion does not set are kept.
+    Adc5Gen3Read read(thermistor(), 1000);
+    arm(pmic, read, 1000);
+    assert(pmic.lastBase == kAdcSdamVadc);
+    assert(pmic.reads == 3 && pmic.writes == 2);
+    assert(pmic.regs[kAdcRegSid] == 0x01);                       // SID 1
+    assert(pmic.regs[kAdcRegPeripheralChannel] == kAdcChannelConvRequest);
+    assert(pmic.regs[kAdcRegTimerSelect] == kAdcTimeImmediate);
+    // Kept bits 0xc0, ratiometric 0x10, decimation index 2 (0x08).
+    assert(pmic.regs[kAdcRegDigitalParam] == 0xdb);
+    assert(pmic.regs[kAdcRegFastAverage] == 0x81);   // enabled, one sample
+    assert(pmic.regs[kAdcRegChannelSelect] == kAdcChannelAmux1Thm);
+    assert(pmic.regs[kAdcRegDelayControl] == 0x02);
+    assert(pmic.regs[kAdcRegConvRequest] == kAdcConvRequestReq);
+
+    assert(read.step(pmic.bus(), 1100) == AdcStatus::Busy);  // no end of conversion yet
+    pmic.conversionDone(4096);
+    assert(read.step(pmic.bus(), 1200) == AdcStatus::Done);
+    assert(read.status() == AdcStatus::Done && read.code() == 4096);
+    // End of conversion cleared, channel request dropped, request issued.
+    assert(pmic.writesOf(kAdcRegEocClear) == 1 && pmic.regs[kAdcRegEocClear] == 0x01);
+    assert(pmic.regs[kAdcRegPeripheralChannel] == 0x00);
+    assert(pmic.regs[kAdcRegConvRequest] == kAdcConvRequestReq);
+    // Terminal: a finished conversion does nothing more.
+    const uint32_t reads = pmic.reads;
+    assert(read.step(pmic.bus(), 1300) == AdcStatus::Done && pmic.reads == reads);
+}
+
+void testBaseIsRoutedThroughTheBus() {
+    MockPmic pmic;
+    Adc5Gen3Read read(thermistor(), 0, kAdcSdamThermalMonitor);
+    assert(read.step(pmic.bus(), 0) == AdcStatus::HandshakeTimeout || read.status() == AdcStatus::Busy);
+    assert(pmic.lastBase == kAdcSdamThermalMonitor);
+}
+
+void testHandshakeWaitsThenTimesOut() {
+    MockPmic pmic;
+    pmic.regs[kAdcRegHandshake] = kAdcHandshakeBusy;
+    Adc5Gen3Read busy(thermistor(), 1000);
+    assert(busy.step(pmic.bus(), 1000) == AdcStatus::Busy);
+    assert(busy.step(pmic.bus(), 1000 + kAdcHandshakeTimeoutUs - 1) == AdcStatus::Busy);
+    assert(busy.step(pmic.bus(), 1000 + kAdcHandshakeTimeoutUs) == AdcStatus::HandshakeTimeout);
+    assert(pmic.writes == 0);  // nothing is written to a device that is not ready
+
+    // Ready but a conversion request still outstanding is also not ready.
+    pmic.regs[kAdcRegHandshake] = kAdcHandshakeReady;
+    pmic.regs[kAdcRegConvRequest] = kAdcConvRequestReq;
+    Adc5Gen3Read outstanding(thermistor(), 0);
+    assert(outstanding.step(pmic.bus(), kAdcHandshakeTimeoutUs) == AdcStatus::HandshakeTimeout);
+    assert(pmic.writes == 0);
+}
+
+void testConversionTimesOut() {
+    MockPmic pmic;
+    Adc5Gen3Read read(thermistor(), 1000);
+    arm(pmic, read, 1000);
+    assert(read.step(pmic.bus(), 1001) == AdcStatus::Busy);
+    assert(read.step(pmic.bus(), 1000 + kAdcConversionTimeoutUs - 1) == AdcStatus::Busy);
+    assert(read.step(pmic.bus(), 1000 + kAdcConversionTimeoutUs) == AdcStatus::ConversionTimeout);
+    assert(pmic.writesOf(kAdcRegEocClear) == 0);
+}
+
+// End of conversion on another channel does not finish this read.
+void testAnotherChannelsEndIsIgnored() {
+    MockPmic pmic;
+    Adc5Gen3Read read(thermistor(), 1000);
+    arm(pmic, read, 1000);
+    pmic.regs[kAdcRegStatus1] = kAdcStatus1Eoc;
+    pmic.regs[kAdcRegEocStatus] = 0x02;
+    assert(read.step(pmic.bus(), 1001) == AdcStatus::Busy);
+    assert(read.step(pmic.bus(), 1000 + kAdcConversionTimeoutUs) == AdcStatus::ConversionTimeout);
+}
+
+void testConversionFaultIsClearedAndReported() {
+    MockPmic pmic;
+    Adc5Gen3Read read(thermistor(), 1000);
+    arm(pmic, read, 1000);
+    pmic.regs[kAdcRegStatus1] = kAdcStatus1ConvFault;
+    assert(read.step(pmic.bus(), 1001) == AdcStatus::ConversionFault);
+    assert(pmic.writesOf(kAdcRegConvErrorClear) == 1);
+    assert(pmic.regs[kAdcRegConvErrorClear] == kAdcConvErrorClearRequest);
+}
+
+void testInvalidDataIsRejectedAndStillCleared() {
+    MockPmic pmic;
+    Adc5Gen3Read read(thermistor(), 1000);
+    arm(pmic, read, 1000);
+    pmic.conversionDone(kAdcInvalidData);
+    assert(read.step(pmic.bus(), 1001) == AdcStatus::InvalidData);
+    assert(pmic.writesOf(kAdcRegEocClear) == 1);
+}
+
+void testBusErrorsAreTerminal() {
+    MockPmic failingRead;
+    failingRead.handshakeReady();
+    failingRead.failReads = 1;
+    Adc5Gen3Read duringHandshake(thermistor(), 0);
+    assert(duringHandshake.step(failingRead.bus(), 0) == AdcStatus::BusError);
+    assert(failingRead.writes == 0);
+
+    MockPmic failingWrite;
+    failingWrite.handshakeReady();
+    failingWrite.failWrites = 1;
+    Adc5Gen3Read duringConfigure(thermistor(), 0);
+    assert(duringConfigure.step(failingWrite.bus(), 0) == AdcStatus::BusError);
+    assert(duringConfigure.step(failingWrite.bus(), 1) == AdcStatus::BusError);
+
+    MockPmic noBus;
+    Adc5Gen3Read noCallbacks(thermistor(), 0);
+    assert(noCallbacks.step(AdcSpmiBus{nullptr, nullptr, nullptr}, 0) == AdcStatus::BusError);
+    assert(noBus.reads == 0);
+}
+
+// Synthetic table for the arithmetic only; not the PMIC thermistor curve.
+const ThermistorPoint kTable[] = {
+    {800000, 200000}, {400000, 50000}, {100000, 25000},
+};
+
+void testResistanceAndTemperatureConversion() {
+    uint32_t ohms = 99;
+    assert(adcCodeToResistance(0, ohms) && ohms == 0);
+    assert(adcCodeToResistance(8192, ohms) && ohms == kAdcThermistorPullupOhms);
+    assert(adcCodeToResistance(4096, ohms) && ohms == 33333);
+    assert(adcCodeToResistance(16383, ohms) && ohms == 1638300000);
+    ohms = 99;
+    assert(!adcCodeToResistance(16384, ohms) && ohms == 0);
+
+    int32_t milliC = 0;
+    assert(!resistanceToMilliC(100000, nullptr, 3, milliC) && !milliC);
+    assert(!resistanceToMilliC(100000, kTable, 0, milliC) && !milliC);
+    assert(resistanceToMilliC(900000, kTable, 3, milliC) && milliC == 200000);  // above the top
+    assert(resistanceToMilliC(800000, kTable, 3, milliC) && milliC == 200000);
+    assert(resistanceToMilliC(600000, kTable, 3, milliC) && milliC == 125000);  // interpolated
+    assert(resistanceToMilliC(400000, kTable, 3, milliC) && milliC == 50000);
+    assert(resistanceToMilliC(250000, kTable, 3, milliC) && milliC == 37500);
+    assert(resistanceToMilliC(100000, kTable, 3, milliC) && milliC == 25000);
+    assert(resistanceToMilliC(50000, kTable, 3, milliC) && milliC == 25000);  // below the bottom
+}
+
+} // namespace
+
+int main() {
+    testSuccessfulConversionWritesTheDocumentedSequence();
+    testBaseIsRoutedThroughTheBus();
+    testHandshakeWaitsThenTimesOut();
+    testConversionTimesOut();
+    testAnotherChannelsEndIsIgnored();
+    testConversionFaultIsClearedAndReported();
+    testInvalidDataIsRejectedAndStillCleared();
+    testBusErrorsAreTerminal();
+    testResistanceAndTemperatureConversion();
+    std::puts("Dell 7455 PMIC ADC5 Gen3 model tests passed");
+}
