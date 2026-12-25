@@ -204,3 +204,39 @@ cat /sys/class/power_supply/BAT*/uevent > battery.txt 2>/dev/null
 - Stage 1 只从**外置 USB** 的 FAT32 ESP 引导，不触碰内置 NVMe、不修改 Windows 引导项。
 - 仓库不包含任何 Apple、Qualcomm 或戴尔的专有二进制；macOS 镜像由 CI 按官方公开渠道拉取，
   固件由贡献者自备。
+
+## Local Latitude 7455 Stage 3 evidence (2026-12-25)
+
+- Owner unit reached macOS welcome; actual input, GPU presentation, and thermal control are not validated.
+- Local firmware DSDT and boot log remain private; relevant hardware facts are recorded in `porting.toml`.
+- Keep Windows operational while investigating the fan EC. No EC register writes, stress tests, or internal disk changes.
+- Input follow-up: collect HID report descriptors from a native Linux session if available; WSL does not expose the laptop I2C devices directly.
+- CI: not run for this local evidence-only update. No runtime changes or new EFI artifact.
+- Windows read-only follow-up: collect PnP properties, stack, relationships and resources for QTEC0001, DELL04F3, QCOM0D05, PNP0C0B, I2C1/I2C6 and USB controllers. Keep raw outputs private. The original GPU firmware is locally verified; do not commit it. Ubuntu GPU initialization and desktop responsiveness remain unresolved. Windows boot recovered after external devices were disconnected.
+- Power follow-up: EC static address 0x3b on I2C6; Linux EC work is a reference only, with Dell thermistor mapping unverified. Battery uses Qualcomm PMIC GLink / ADSP, not a direct host SMBus probe. Keep GPIO 65 and I2C20 reserved; avoid EC reset, thermal writes, direct battery-bus access and boot testing until safety prerequisites are satisfied.
+- Owner-assisted external USB port map captured in Windows: right USB-A 0x0a400000; left Type-C near hinge 0x0a600000; left Type-C near front 0x0a800000. Preserve the active root transport; test any future secondary-controller path independently.
+
+### Local Stage 3 input groundwork (not a deployable driver)
+
+- Dell board resource constants: external root USB-A 0x0a400000 (unchanged), secondary left USB-C controllers 0x0a600000 and 0x0a800000; internal fingerprint controller excluded. The allowlist is not used to initialize a secondary controller yet.
+- I2C1 / GENI resource 0x00b80000, IRQ 405, 400 kHz; keyboard 0x05 and touchpad 0x2c, descriptor register 0x20. Implemented a bounded HID-over-I2C descriptor and input frame decoder; no assumptions about device-specific HID report layouts.
+- Synthetic host test: tests/dell7455-input.cpp, registered in stage1-kernel.yml. CI: NOT RUN. New runtime behavior: NOT RUN. No USB HID enumeration, GENI bus access, IOHID registration, EC writes, or battery bus access added.
+- DSDT interrupt resources for the two devices: keyboard GIO0 pin 384 and touchpad pin 896, both level-triggered, active low, pull-up. Recorded only; the GENI transport is still a design outline in `porting.toml`.
+- Do not deploy these changes until build verification and thermal safety prerequisites are satisfied. Preserve the existing bootable Stage 2 external media.
+
+### Local Stage 3 thermal groundwork (not a fan driver)
+
+- Why the fan stays off: the Linux dell-xps-ec driver shows this EC does not read the thermistors itself. The SoC must report each sensor to it over I2C (7-bit 0x3b, 100 kHz) as `FB 20 <id> 02 <little-endian 16-bit tenth-degree Celsius>` every 50 to 100 ms, and the EC drives the fans from those reports. The owner DSDT carries the same frame. macOS reports nothing, so the EC has no fan input. This explains the observation; it is not a validated fan driver.
+- `package/yoga-usb/Dell7455EcProtocol.h`: wire constants and the single temperature report encoder, plus fan speed request and readback helpers. No MMIO, I2C, clock or GPIO, and no kernel source includes it.
+- `package/yoga-usb/Dell7455ThermalReporter.h`: a pure policy state machine. It emits only for a thermistor that is explicitly mapped and has a valid, fresh reading. It never substitutes a value for a failed read and never clamps a high reading, so the EC's own protection is never misled. An empty mapping emits nothing, which is the default.
+- Deliberately not encoded: the DSDT fan profile, lookup table, trip point, threshold, sample rate and enable/disable writes.
+- `tests/dell7455-thermal.cpp` is registered in stage1-kernel.yml. With the CI flags it compiles and links cleanly for x86-64 and for an ARM64 target. It has not been executed: the Code Integrity policy on the owner's Windows machine blocks freshly built programs, so the assertions have not run anywhere. CI: NOT RUN. Hardware: NOT RUN.
+- `tests/dell7455-dsdt-evidence.py --dsl <local DSDT>` cross-checks the board headers against the private DSDT. Run locally: 25 of 25 constants match. It is not part of CI.
+- Unconfirmed: the thermistor id to sensor mapping on this board, the EC's handling of missing or out-of-range reports, and the layout of the fan speed readback (see `porting.toml`). No EC transaction has been executed from macOS, and the native boot pause remains in force.
+- Passive capture on the owner's Windows (2026-12-25): Windows sends `FB 20 <id> 02 <little-endian 16-bit tenth-degree Celsius>` for seven thermistor ids, 0x01 through 0x07, each about once a second. The wire format is confirmed on this machine; which physical sensor sits behind each id is still unknown, and the XPS 13 9345 table does not apply.
+- Revised after review: the policy values live in `ThermalReportPolicy`, each marked evidence or unverified design assumption. `Reporting` now requires that every sensor was actually delivered within the last two periods; `SendFault` is a separate state; `Degraded` and `Blind` expose how long delivery has been incomplete.
+- `package/yoga-usb/Dell7455PmicAdc.h`: a model of the PMIC5 Gen3 ADC conversion over SPMI, with every access through caller-supplied bus callbacks. No PMIC register has been accessed from macOS. The 100k thermistor table is not reproduced.
+- `package/yoga-usb/Dell7455GeniI2c.h`: command word, clock timing and FIFO word encoding for the I2C1 serial engine. Only the 19.2 MHz timing table is encoded; the GPIO clock setup is not established and no GENI register has been accessed.
+- Reference: Linux tag v7.4 (commit 87b69755cfd3), kept privately outside this repository. The Stage 3 code is an independent implementation of the register offsets and arithmetic.
+- All four host tests (`dell7455-thermal`, `dell7455-input`, `dell7455-pmic-adc`, `dell7455-geni`) compile and link without a diagnostic for x86-64 and compile cleanly for ARM64. None has been executed: the Code Integrity policy on the owner's machine blocks freshly built programs. CI: NOT RUN. Hardware: NOT RUN.
+- `tools/dell7455-presentation-diag.py <kernel-boot-log.bin>` [--json]: read-only diagnosis of the display presentation chain. Run locally on snapshot 103: WindowServer opened 6 framebuffer clients but submitted no swap (`offers=0 copies=0 vsync=0 validated=0`), and `NativeAdrenoMetal` sent zero progress markers (`marks=0`, `starter=-`); the bottleneck is upstream of both the CPU copy path and the recovered BoMap failure. The script itself ran and passed a text/JSON/negative test locally; no kernel or boot-arg change was made.
