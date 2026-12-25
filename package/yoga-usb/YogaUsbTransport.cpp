@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "YogaUsbTransport.h"
+#include "Dell7455BoardResources.h"
 #include "usb_msc.h"
 #include "YogaReadCache.h"
 
@@ -15,7 +16,7 @@ extern "C" void yoga_gpu_power_report(void);
 extern "C" void yoga_gpu_cx_probe(void);
 
 namespace {
-constexpr IOPhysicalAddress kRightXhciBase = 0x0a000000;
+constexpr IOPhysicalAddress kRightXhciBase = dell7455::kExternalUsbA;
 constexpr IOByteCount kRightXhciBytes = 0x8000;
 constexpr IOByteCount kArenaBytes = 1024 * 1024;
 constexpr uint32_t kSectorsPerBlock = 4096 / YOGA_USB_SECTOR_BYTES;
