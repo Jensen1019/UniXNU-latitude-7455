@@ -1,0 +1,57 @@
+name: Stage 3 Host Tests
+
+# Lightweight C++17 host tests for the Dell 7455 Stage 3 resource, HID, EC
+# thermal reporter, PMIC ADC5 Gen3 and GENI I2C models. Architecture-neutral
+# pure host logic: no IPSW download, no XNU build, no EFI, no hardware access.
+# Kept separate from stage1-kernel.yml (macos-26) so these tests do not depend
+# on a macOS runner being available.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, stage3-host-tests]
+    paths:
+      - '.github/workflows/stage3-host-tests.yml'
+      - 'package/yoga-usb/Dell7455*.h'
+      - 'tests/dell7455-*.cpp'
+
+permissions:
+  contents: read
+
+jobs:
+  host-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out device repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Confirm runner architecture and compiler
+        run: |
+          set -euo pipefail
+          uname -srm
+          g++ --version | head -n 1
+          test "$(uname -m)" = "x86_64"
+          command -v g++
+
+      - name: Test Dell 7455 resource fencing and I2C HID framing
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Werror -Ipackage/yoga-usb tests/dell7455-input.cpp -o "$RUNNER_TEMP/dell7455-input-test"
+          "$RUNNER_TEMP/dell7455-input-test"
+
+      - name: Test Dell 7455 EC framing and thermal reporter policy
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Werror -Ipackage/yoga-usb tests/dell7455-thermal.cpp -o "$RUNNER_TEMP/dell7455-thermal-test"
+          "$RUNNER_TEMP/dell7455-thermal-test"
+
+      - name: Test Dell 7455 PMIC ADC5 Gen3 model
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Werror -Ipackage/yoga-usb tests/dell7455-pmic-adc.cpp -o "$RUNNER_TEMP/dell7455-pmic-adc-test"
+          "$RUNNER_TEMP/dell7455-pmic-adc-test"
+
+      - name: Test Dell 7455 GENI I2C command encoding
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Werror -Ipackage/yoga-usb tests/dell7455-geni.cpp -o "$RUNNER_TEMP/dell7455-geni-test"
+          "$RUNNER_TEMP/dell7455-geni-test"
