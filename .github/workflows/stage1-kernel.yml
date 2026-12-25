@@ -84,6 +84,26 @@ jobs:
       - name: Check snapshot progress during a stalled telemetry report
         run: python3 UniXNU-latitude-7455/tests/yoga-worker.py
 
+      - name: Test Dell 7455 resource fencing and I2C HID framing
+        run: |
+          clang++ -std=c++17 -Wall -Wextra -Werror -IUniXNU-latitude-7455/package/yoga-usb UniXNU-latitude-7455/tests/dell7455-input.cpp -o "$RUNNER_TEMP/dell7455-input-test"
+          "$RUNNER_TEMP/dell7455-input-test"
+
+      - name: Test Dell 7455 EC framing and thermal reporter policy
+        run: |
+          clang++ -std=c++17 -Wall -Wextra -Werror -IUniXNU-latitude-7455/package/yoga-usb UniXNU-latitude-7455/tests/dell7455-thermal.cpp -o "$RUNNER_TEMP/dell7455-thermal-test"
+          "$RUNNER_TEMP/dell7455-thermal-test"
+
+      - name: Test Dell 7455 PMIC ADC5 Gen3 model
+        run: |
+          clang++ -std=c++17 -Wall -Wextra -Werror -IUniXNU-latitude-7455/package/yoga-usb UniXNU-latitude-7455/tests/dell7455-pmic-adc.cpp -o "$RUNNER_TEMP/dell7455-pmic-adc-test"
+          "$RUNNER_TEMP/dell7455-pmic-adc-test"
+
+      - name: Test Dell 7455 GENI I2C command encoding
+        run: |
+          clang++ -std=c++17 -Wall -Wextra -Werror -IUniXNU-latitude-7455/package/yoga-usb UniXNU-latitude-7455/tests/dell7455-geni.cpp -o "$RUNNER_TEMP/dell7455-geni-test"
+          "$RUNNER_TEMP/dell7455-geni-test"
+
       - name: Resolve defconfig, fetch components & IPSW members, assemble tree
         working-directory: UniXNU
         run: |
