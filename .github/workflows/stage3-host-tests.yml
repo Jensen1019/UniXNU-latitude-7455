@@ -55,3 +55,13 @@ jobs:
         run: |
           g++ -std=c++17 -Wall -Wextra -Werror -Ipackage/yoga-usb tests/dell7455-geni.cpp -o "$RUNNER_TEMP/dell7455-geni-test"
           "$RUNNER_TEMP/dell7455-geni-test"
+
+      - name: Test Dell 7455 GENI FIFO state machine
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Werror -Ipackage/yoga-usb tests/dell7455-geni-fifo-model.cpp -o "$RUNNER_TEMP/dell7455-geni-fifo-test"
+          "$RUNNER_TEMP/dell7455-geni-fifo-test"
+
+      - name: Test Dell 7455 GPIO host model
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Werror -Ipackage/yoga-usb tests/dell7455-gpio-model.cpp -o "$RUNNER_TEMP/dell7455-gpio-test"
+          "$RUNNER_TEMP/dell7455-gpio-test"
