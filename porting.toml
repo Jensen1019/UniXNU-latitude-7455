@@ -36,7 +36,8 @@ findings = [
     "The Stage 1 board differs from the Yoga baseline only in board identity (name, DTS, defconfig, payload volume/title) and the X1E-80-100 SoC string; all SoC-level patches (hamoa-series) apply unchanged.",
     "The SM8750 Oryon kernel fragment and the Sm8550Platform kit pin from the Yoga repository are reused because X1E-80-100 is the same die family as X1E-78-100 (12 cores, three clusters, same GIC layout).",
     "The thena DTSI keeps keyboard@5 and touchpad@2c on i2c0 with HID descriptor register 0x20, different from the Yoga Slim 7x addresses; Stage 1 does not describe them yet.",
-    "The touchscreen on this board enumerates at I2C 0x34 with VID:PID 1FD2:B011 instead of the DT-declared 0x09 (LXST2021), per the Ubuntu field notes (LP #2171354); a Stage 1+ bring-up must probe instead of trusting the DT address."
+    "The touchscreen on this board enumerates at I2C 0x34 with VID:PID 1FD2:B011 instead of the DT-declared 0x09 (LXST2021), per the Ubuntu field notes (LP #2171354); a Stage 1+ bring-up must probe instead of trusting the DT address.",
+    "Stage 3 host-test workflow: .github/workflows/stage3-host-tests.yml runs the Dell 7455 host-only tests (dell7455-input, dell7455-thermal, dell7455-pmic-adc, dell7455-geni) on ubuntu-latest, added 2026-12-25 to avoid the macOS runner dependency of stage1-kernel.yml. Host test coverage only: no boot artifact and no hardware validation."
 ]
 completion = [
     "Source pins resolve cleanly, porting-record check passes, and the Stage 1 macOS 27.3 kernel + USB root ESP builds green in CI."
