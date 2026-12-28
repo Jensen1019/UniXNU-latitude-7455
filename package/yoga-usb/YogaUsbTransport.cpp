@@ -488,6 +488,14 @@ void yogaSampleReport()
         yoga_gpu_power_report();
     yogaSampleProgress(current, 4);
     if (reports % 10 == 0 || reports == 45) {
+        // Registry-wide snapshots only. Never claim or reset a USB controller here.
+        if (reports == 10 || reports == 45 || reports == 60) {
+            printf("Dell USB registry: report=%llu xhci=%d hub=%d device=%d interface=%d usbHID=%d hid=%d (-1=no iterator)\n",
+                   (unsigned long long)current, yogaServiceCount("AppleUSBXHCI"),
+                   yogaServiceCount("AppleUSBHub"), yogaServiceCount("IOUSBHostDevice"),
+                   yogaServiceCount("IOUSBHostInterface"), yogaServiceCount("IOUSBHostHIDDevice"),
+                   yogaServiceCount("IOHIDDevice"));
+        }
         printf("Yoga services: IOWatchdog=%d IOMobileFramebuffer=%d\n",
                yogaServiceCount("IOWatchdog"), yogaServiceCount("IOMobileFramebuffer"));
         printf("Yoga services: AppleKeyStore=%d IOSurfaceRoot=%d IOFramebuffer=%d IOAccelerator=%d IOAES=%d IOEth=%d\n",

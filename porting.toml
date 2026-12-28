@@ -160,6 +160,7 @@ procedure = [
 findings = [
     "2026-12-28: The wired reader excludes USB-A and uses the caller-supplied secondary DMA arena. No storage controller or disk changes. Hardware: NOT RUN for this change.",
     "2026-12-28: Separate xHCI child address helper only. Existing root addressing and bulk paths unchanged. The input entry excludes the USB-A root and front CDC port. No disk changes. Hardware: NOT RUN for this change.",
+    "2026-12-28: The USB storage sampler queries existing IOKit services at three report points. No changes to root transport startup, DMA or disk layout. Hardware: NOT RUN.",
     "2026-12-28: Added separate interrupt IN configuration in xhci.c and xhci.h. Bulk configuration is unchanged. The mouse wrapper excludes USB-A storage. No controller startup or media change. Hardware: NOT RUN for this change.",
     "2026-12-28: The USB hub status helper excludes USB-A storage. No changes to the storage transport, DMA allocation or boot media. Hardware: NOT RUN.",
     "2026-12-28: GOP presenter integration changes display code and archive composition only. No USB storage transport, NVMe or boot media changes. Hardware: NOT RUN.",
@@ -270,6 +271,7 @@ procedure = [
     "Once hardware logs exist, add the i2c0 nodes with the thena addresses to the Stage 1+ DTS and re-run CI."
 ]
 findings = [
+    "2026-12-28: Added system-wide USB host, hub, interface and HID service counts to distinguish registry presence from kernel inclusion. Port ownership and power remain unverified. Hardware: NOT RUN.",
     "2026-12-28: Added a single outstanding interrupt reader for the left rear wired mouse with mocked DMA and completion tests. No timer, boot hook or IOHID delivery. Hardware: NOT RUN for this change.",
     "2026-12-28: Added low-speed candidate addressing from fresh port state and configured hub TT context. Synthetic tests mock the xHCI command boundary. No boot hook or mouse event delivery. Hardware: NOT RUN for this change.",
     "2026-12-28: Owner Windows USB queries: parent port 1, high-speed 05e3:0610 protocol 2, four ports. Port 2 query inconclusive. Port 3 low-speed 1c4f:0034 EP0=8 IN 81/4/10. Port 4 full-speed 046d:c539 EP0=32 IN 81/8/1 82/16/1 83/32/1. Active TT mode unknown. Wired interrupt endpoint setup has no boot hook. Hardware: NOT RUN for this change.",
