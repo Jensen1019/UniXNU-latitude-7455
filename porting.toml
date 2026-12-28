@@ -157,6 +157,7 @@ procedure = [
     "Deploy the latitude-7455-usb-root-esp artifact to a FAT32 ESP on an external USB disk, boot it, and verify APFS mounts through the USB block path."
 ]
 findings = [
+    "2026-12-28: USB mouse parsing is host tested with synthetic data only. The right USB-A root controller is excluded. No changes to xHCI, DMA, storage enumeration or media. Hardware: NOT RUN for this change.",
     "2026-12-28: Dell7455ThermalMap.h added for host-side thermal mapping evidence. Stage 3 host tests passed in run 52237535306. No storage transport, USB root, NVMe or block device behavior changed. Hardware: NOT RUN for this change.",
     "Synced package/yoga-usb/YogaAdrenoRuntime.cpp from ccmd16/UniXNU-yoga-slim7x 2ad5ffd9a88fc9cc5e6eb3a124ef29a65edeb5f5 (GPU IRQ and diagnostics only): the USB storage, root, data overlay and data journal sources are untouched, as in the Yoga record for c09c433.",
     "Linux runs the same NVMe (pcie6a) and USB stack from first boot on this board, so the UniXNU USB storage path inherited from Yoga has a good chance to work unchanged.",
@@ -250,7 +251,7 @@ evidence = []
 id = "input"
 status = "planned"
 components = []
-paths = ["package/*Input*", "package/yoga-usb/Dell7455BoardResources.h", "package/yoga-usb/Dell7455I2cHid.h", "package/yoga-usb/Dell7455GeniI2c.h", "package/yoga-usb/YogaUsbTransport.cpp", "tests/dell7455-input.cpp", "tests/dell7455-geni.cpp"]
+paths = ["package/*Input*", "package/yoga-usb/Dell7455BoardResources.h", "package/yoga-usb/Dell7455I2cHid.h", "package/yoga-usb/Dell7455UsbMouse.h", "package/yoga-usb/Dell7455GeniI2c.h", "package/yoga-usb/YogaUsbTransport.cpp", "tests/dell7455-input.cpp", "tests/dell7455-geni.cpp"]
 inputs = [
     "HID-over-I2C keyboard at i2c0 0x5 (descriptor register 0x20) and touchpad at i2c0 0x2c (descriptor register 0x20); touchscreen at i2c8 physical address 0x34, VID:PID 1FD2:B011."
 ]
@@ -261,6 +262,7 @@ procedure = [
     "Once hardware logs exist, add the i2c0 nodes with the thena addresses to the Stage 1+ DTS and re-run CI."
 ]
 findings = [
+    "2026-12-28: Owner Windows PnP capture on Latitude 7455 shows 1c4f:0034 and 046d:c539 via 05e3:0610 under QCOM0C8B. Boot subclass and protocol are unconfirmed. Added synthetic USB mouse descriptor and boot report tests. No macOS input delivery yet. Hardware: NOT RUN for this change.",
     "Local Latitude 7455 owner evidence, 2026-12-25: DSDT SHA256 030f6ed25e396c43a07ac495ffc9c826cf937f9d6e3ab4b50ba54b4614047ae2, ECKB and TCPD on ACPI I2C1 (Linux i2c0), addresses 0x05 and 0x2c, 400 kHz, HID descriptor register 0x20. Windows enumerates QTEC0001 and DELL04F3; owner reports neither internal input nor external hub mouse usable in macOS. No input driver validation yet.",
     "Windows PnP read-only capture confirms both QTEC0001 and DELL04F3 use hidi2c with mshidkmdf; I2C1 resource range 0x00b80000-0x00b83fff, IRQ 405. HID report descriptors remain unavailable.",
     "Local Stage 3 code: explicit board resources and conservative secondary USB allowlist; root path uses the same 0x0a400000 constant. HID-over-I2C v1 descriptor and input-frame decoding have length checks and synthetic CI tests. No bus transactions, interrupts, or IOHIDService publication are implemented; no actual descriptors captured yet.",

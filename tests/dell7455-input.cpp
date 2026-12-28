@@ -1,3 +1,4 @@
+#include "Dell7455UsbMouse.h"
 #include "Dell7455BoardResources.h"
 #include "Dell7455I2cHid.h"
 #include <cassert>
@@ -24,7 +25,64 @@ static void put16(uint8_t *p, uint16_t v) {
     p[1] = static_cast<uint8_t>(v >> 8);
 }
 
+// Synthetic USB descriptors, not a capture of the owner's mouse.
+static void testUsbBootMouse() {
+    uint8_t cfg[] = {
+        9,2,34,0,1,1,0,0x80,50,
+        9,4,0,0,1,3,1,2,0,
+        9,0x21,0x11,1,0,1,0x22,52,0,
+        7,5,0x81,3,8,0,10
+    };
+    BootMousePipe pipe{};
+    auto parse = [&]() {
+        return findBootMouse(kLeftRearUsbC, kExternalUsbA, true, cfg, sizeof cfg, pipe);
+    };
+    assert(!findBootMouse(kExternalUsbA, kExternalUsbA, true, cfg, sizeof cfg, pipe));
+    assert(!findBootMouse(kInternalFingerprintUsb, kExternalUsbA, true, cfg, sizeof cfg, pipe));
+    assert(!findBootMouse(kLeftRearUsbC, kLeftRearUsbC, true, cfg, sizeof cfg, pipe));
+    for (size_t n = 0; n < sizeof cfg; ++n) {
+        cfg[2] = static_cast<uint8_t>(n);
+        assert(!findBootMouse(kLeftFrontUsbC, kExternalUsbA, false, cfg, n, pipe));
+    }
+    cfg[2] = sizeof cfg;
+    auto reject = [&](size_t index, uint8_t value) {
+        const uint8_t saved = cfg[index];
+        cfg[index] = value;
+        assert(!parse() && !pipe.endpoint);
+        cfg[index] = saved;
+    };
+    reject(9, 0);
+    reject(16, 1); // Keyboard
+    reject(15, 0); // Report-only HID
+    reject(18, 255);
+    reject(24, 0);
+    reject(29, 0x80);
+    reject(29, 1);
+    reject(30, 2);
+    reject(31, 2);
+    reject(31, 9);
+    reject(33, 0);
+    assert(parse() && pipe.endpoint == 0x81 && pipe.intervalMs == 10 && pipe.packetBytes == 8);
+    BootMouseDecoder decoder;
+    BootMouseEvent e{};
+    uint8_t data[9] = {0xf9, 0xfe, 127, 99};
+    decoder.begin(pipe, false);
+    assert(!decoder.decode(data, 3, e));
+    decoder.begin(pipe, true);
+    assert(decoder.decode(data, 4, e) && e.buttons == 1 && e.changed == 1);
+    assert(e.dx == -2 && e.dy == 127);
+    assert(!decoder.decode(data, 2, e) && !e.changed);
+    assert(!decoder.decode(nullptr, 3, e));
+    assert(!decoder.decode(data, 9, e));
+    data[0] = 6;
+    assert(decoder.decode(data, 3, e) && e.changed == 7);
+    assert(decoder.decode(data, 3, e) && e.changed == 0);
+    assert(decoder.disconnect(e) && e.changed == 6 && e.buttons == 0);
+    assert(!decoder.decode(data, 3, e) && !decoder.disconnect(e));
+}
+
 int main() {
+    testUsbBootMouse();
     // Synthetic fixture, not a captured Dell descriptor.
     uint8_t raw[30] = {};
     put16(raw, 30); put16(raw + 2, 0x0100);

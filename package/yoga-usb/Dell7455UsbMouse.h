@@ -1,0 +1,105 @@
+#pragma once
+#include "Dell7455BoardResources.h"
+#include <stddef.h>
+#include <stdint.h>
+
+namespace dell7455 {
+
+// USB HID 1.11, Appendix B.2. Only USB 2 low/full speed, alt setting zero.
+// Caller supplies a complete configuration descriptor from the child device.
+struct BootMousePipe {
+    uint8_t configuration, interfaceNumber, endpoint, packetBytes, intervalMs;
+};
+
+inline bool findBootMouse(uint64_t controller, uint64_t root, bool lowSpeed,
+                          const uint8_t *p, size_t size, BootMousePipe &out) {
+    out = {};
+    if (!isSecondaryInputController(controller, root) || !p || size < 9 ||
+        p[0] != 9 || p[1] != 2 || !p[4] || !p[5] ||
+        size != static_cast<size_t>(p[2] | (p[3] << 8)))
+        return false;
+    BootMousePipe candidate{};
+    bool mouse = false, hid = false;
+    unsigned interfaces = 0, endpoints = 0;
+    for (size_t i = 9; i < size;) {
+        const auto *d = p + i;
+        if (size - i < 2 || d[0] < 2 || d[0] > size - i)
+            return false;
+        if (d[1] == 2)
+            return false;
+        if (d[1] == 4) {
+            if (d[0] != 9 || endpoints || (mouse && !candidate.endpoint))
+                return false;
+            if (d[3] == 0)
+                ++interfaces;
+            endpoints = d[4];
+            mouse = d[3] == 0 && d[5] == 3 && d[6] == 1 && d[7] == 2;
+            if (mouse) {
+                if (candidate.endpoint || !endpoints)
+                    return false;
+                candidate.interfaceNumber = d[2];
+                candidate.configuration = p[5];
+                hid = false;
+            }
+        } else if (mouse && d[1] == 0x21) {
+            if (hid || d[0] < 9 || !d[5] || d[0] != 6 + 3 * d[5] ||
+                d[6] != 0x22 || !(d[7] || d[8]))
+                return false;
+            hid = true;
+        } else if (d[1] == 5) {
+            if (d[0] < 7 || !endpoints)
+                return false;
+            --endpoints;
+            if (mouse && (d[2] & 0x80)) {
+                const unsigned packet = d[4] | (d[5] << 8);
+                if (!hid || candidate.endpoint || (d[2] & 0x70) || !(d[2] & 15) ||
+                    d[3] != 3 || packet < 3 || packet > (lowSpeed ? 8u : 64u) || !d[6])
+                    return false;
+                candidate.endpoint = d[2];
+                candidate.packetBytes = static_cast<uint8_t>(packet);
+                candidate.intervalMs = d[6];
+            }
+        }
+        i += d[0];
+    }
+    if (!candidate.endpoint || endpoints || interfaces != p[4])
+        return false;
+    out = candidate;
+    return true;
+}
+
+struct BootMouseEvent {
+    uint8_t buttons, changed;
+    int16_t dx, dy;
+};
+
+class BootMouseDecoder {
+    uint8_t buttons_ = 0;
+    uint8_t limit_ = 0;
+    static int16_t delta(uint8_t v) { return v < 128 ? v : int(v) - 256; }
+public:
+    // Only enable after successful SET_PROTOCOL(Boot) on this interface.
+    void begin(const BootMousePipe &pipe, bool bootConfirmed) {
+        buttons_ = 0;
+        limit_ = bootConfirmed && pipe.packetBytes >= 3 && pipe.packetBytes <= 64
+                     ? pipe.packetBytes : 0;
+    }
+    bool decode(const uint8_t *p, size_t actual, BootMouseEvent &event) {
+        event = {};
+        if (!p || actual < 3 || actual > limit_)
+            return false;
+        event.buttons = p[0] & 7;
+        event.changed = event.buttons ^ buttons_;
+        event.dx = delta(p[1]);
+        event.dy = delta(p[2]);
+        buttons_ = event.buttons;
+        return true;
+    }
+    // Return a release event if unplugged while a button was down.
+    bool disconnect(BootMouseEvent &event) {
+        event = {0, buttons_, 0, 0};
+        limit_ = buttons_ = 0;
+        return event.changed != 0;
+    }
+};
+} // namespace dell7455
