@@ -460,6 +460,73 @@ int xhci_address_device(struct xhci *x, struct xhci_device *d, uint32_t port)
     return 0;
 }
 
+/* Dedicated secondary-controller path. Caller owns address zero and the
+ * command ring. On error do not retry or reuse DMA until the owner has
+ * quiesced outstanding commands. Arena allocations live until teardown. */
+int xhci_address_ls_child(struct xhci *x, const struct xhci_device *hub,
+                          struct xhci_device *child, uint32_t info,
+                          uint32_t root_word, uint32_t translator)
+{
+    struct xhci_event event;
+    const uint32_t port = info & 15u;
+    if (!x || !hub || !child || hub == child || child->slot ||
+        child->input_context || child->device_context || child->ep[1].base ||
+        !x->dma || !x->dcbaa || !hub->device_context || hub->speed != 3 ||
+        !hub->slot || hub->slot > x->max_slots || !hub->port ||
+        hub->port > x->max_ports || !port ||
+        (x->context_size != 32 && x->context_size != 64) ||
+        root_word != (hub->port << 16) ||
+        translator != (hub->slot | (port << 8)) ||
+        x->dcbaa[hub->slot] != dma_address(x, hub->device_context))
+        return -1;
+    const volatile uint32_t *parent = (const volatile uint32_t *)hub->device_context;
+    const uint32_t flags = parent[0];
+    /* Route zero, high speed, Hub flag, physical root port, active MTT. */
+    if ((flags & 0x04ffffffu) != 0x04300000u ||
+        (parent[1] & 0x00ff0000u) != root_word || (parent[1] >> 24) < port ||
+        info != ((1u << 27) | (flags & (1u << 25)) | (2u << 20) | port))
+        return -1;
+
+    uint8_t *output = xhci_alloc(x, 32 * x->context_size, 64);
+    uint8_t *input = xhci_alloc(x, 33 * x->context_size, 64);
+    uint8_t *ring = xhci_alloc(x, XHCI_EP_TRBS * XHCI_TRB_SIZE, 64);
+    if (!output || !input || !ring) return -2;
+    if (command(x, 0, TRB_ENABLE_SLOT << 10, &event, 1000)) return -3;
+    uint32_t id = event.control >> 24;
+    if (!id || id > x->max_slots || id == hub->slot || x->dcbaa[id]) return -4;
+    memset(child, 0, sizeof(*child));
+    child->port = hub->port;
+    child->slot = id;
+    child->speed = 2;
+    child->packet0 = 8;
+    child->device_context = output;
+    child->input_context = input;
+    ring_init(x, &child->ep[1], ring, XHCI_EP_TRBS);
+    ((volatile uint32_t *)input)[1] = 3;
+    volatile uint32_t *slot = (volatile uint32_t *)input_slot(x, child, 0);
+    slot[0] = info;
+    slot[1] = root_word;
+    slot[2] = translator;
+    volatile uint32_t *ep = (volatile uint32_t *)input_slot(x, child, 1);
+    ep[1] = (3u << 1) | (4u << 3) | (8u << 16);
+    ep[2] = (uint32_t)dma_address(x, ring) | 1u;
+    ep[3] = (uint32_t)(dma_address(x, ring) >> 32);
+    ep[4] = 8;
+    x->dcbaa[id] = dma_address(x, output);
+    barrier();
+    int rc = command(x, dma_address(x, input), (TRB_ADDRESS_DEVICE << 10) |
+                     (id << 24), &event, 2000);
+    if (rc == -1) return -7; /* Timeout: state unknown, preserve the live context. */
+    if (rc) {
+        if (command(x, 0, (TRB_DISABLE_SLOT << 10) | (id << 24), &event, 1000))
+            return -6;
+        x->dcbaa[id] = 0;
+        child->slot = 0;
+        return -5;
+    }
+    return 0;
+}
+
 int xhci_configure_endpoints(struct xhci *x, struct xhci_device *d, const uint32_t *dci,
                              const uint32_t *type, const uint32_t *packet, const uint32_t *burst, uint32_t count)
 {

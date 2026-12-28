@@ -89,6 +89,11 @@ uint32_t xhci_portsc(struct xhci *x, uint32_t port);
 
 /* Enable a slot, build the contexts, and address the device on `port`. */
 int xhci_address_device(struct xhci *x, struct xhci_device *d, uint32_t port);
+/* One low-speed child directly below a configured high-speed root hub device.
+ * Input slot words must describe that parent. Never use for a root device. */
+int xhci_address_ls_child(struct xhci *x, const struct xhci_device *hub,
+                          struct xhci_device *child, uint32_t info,
+                          uint32_t root_word, uint32_t translator);
 int xhci_configure_endpoints(struct xhci *x, struct xhci_device *d,
                              const uint32_t *dci, const uint32_t *type,
                              const uint32_t *packet, const uint32_t *burst, uint32_t count);

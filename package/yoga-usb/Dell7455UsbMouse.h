@@ -1,5 +1,6 @@
 #pragma once
 #include "Dell7455BoardResources.h"
+#include "Dell7455UsbHub.h"
 #include "xhci.h"
 #include <stddef.h>
 #include <stdint.h>
@@ -121,7 +122,7 @@ public:
 } // namespace dell7455
 
 namespace dell7455 {
-// Host model only. One external high-speed USB 2 hub directly on a root
+// One external high-speed USB 2 hub directly on a root
 // port. The caller must establish the topology and active TT mode first.
 // Words are host-order xHCI slot context DW0..2 for Address Device.
 struct MouseSlotPlan {
@@ -144,5 +145,32 @@ inline bool planMouseSlot(uint64_t controller, uint64_t storage,
     out.rootPort = rootPort << 16;
     out.translator = hubSlot | (downstream << 8);
     return true;
+}
+
+// Caller must bind the physical controller, configure the hub and its TT,
+// reset one port, acknowledge changes, then take a fresh snapshot under the
+// same lock. Identity is unknown until descriptors are fetched after address.
+inline int addressLowSpeedCandidate(uint64_t controller, uint64_t storage,
+                                    xhci &x, const xhci_device &hub,
+                                    const HubSnapshot &snapshot, unsigned port,
+                                    xhci_device &child) {
+    if (controller != kLeftRearUsbC || !isSecondaryInputController(controller, storage) ||
+        !port || port > snapshot.ports || snapshot.ports > 15 ||
+        !hub.device_context || hub.speed != 3 || !hub.slot ||
+        hub.slot > x.max_slots || !hub.port || hub.port > x.max_ports ||
+        &hub == &child || child.slot || snapshot.change[port - 1])
+        return -1;
+    // Require connection, enable, power and low speed. Reject suspend,
+    // over-current, reset, test, high speed and any unknown status bits.
+    if ((snapshot.status[port - 1] & ~0x1000u) != 0x303u)
+        return -1;
+    const auto *ctx = reinterpret_cast<const volatile uint32_t *>(hub.device_context);
+    if ((ctx[1] >> 24) != snapshot.ports || !(ctx[0] & (1u << 26)))
+        return -1;
+    MouseSlotPlan plan{};
+    if (!planMouseSlot(controller, storage, hub.port, hub.slot, snapshot.ports,
+                       port, 2, (ctx[0] & (1u << 25)) != 0, plan))
+        return -1;
+    return xhci_address_ls_child(&x, &hub, &child, plan.info, plan.rootPort, plan.translator);
 }
 } // namespace dell7455

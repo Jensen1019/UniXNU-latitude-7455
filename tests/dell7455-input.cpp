@@ -194,9 +194,52 @@ static void testWiredEndpoint() {
     assert(xhci_plan_interrupt_in(3,0x81,4,1,&p) < 0);
 }
 
+static unsigned addressCalls;
+extern "C" int xhci_address_ls_child(xhci *, const xhci_device *hub,
+                                      xhci_device *, uint32_t info,
+                                      uint32_t root, uint32_t tt) {
+    ++addressCalls;
+    assert(root == (hub->port << 16));
+    assert(tt == (hub->slot | (3u << 8)));
+    assert(info == (addressCalls == 1 ? 0x08200003u : 0x0a200003u));
+    return addressCalls == 1 ? 0 : -5;
+}
+
+static void testLowSpeedCandidate() {
+    xhci x{};
+    x.max_ports = 2; x.max_slots = 12;
+    xhci_device hub{}, child{};
+    uint32_t ctx[8] = {0x04300000u, 0x04010000u};
+    hub.device_context = reinterpret_cast<uint8_t *>(ctx);
+    hub.speed = 3; hub.slot = 7; hub.port = 1;
+    HubSnapshot snap{};
+    snap.ports = 4;
+    auto attempt = [&](uint64_t base, unsigned port) {
+        return addressLowSpeedCandidate(base, kExternalUsbA, x, hub, snap, port, child);
+    };
+    snap.status[2] = 0x303;
+    snap.status[3] = 0x103; // full-speed receiver
+    assert(attempt(kExternalUsbA, 3) < 0 && attempt(kLeftFrontUsbC, 3) < 0);
+    assert(attempt(kLeftRearUsbC, 0) < 0 && attempt(kLeftRearUsbC, 5) < 0);
+    assert(attempt(kLeftRearUsbC, 4) < 0);
+    snap.change[2] = 1;
+    assert(attempt(kLeftRearUsbC, 3) < 0);
+    snap.change[2] = 0;
+    for (unsigned bad : {0x302u,0x301u,0x203u,0x307u,0x30bu,0x313u,0x703u}) {
+        snap.status[2] = bad;
+        assert(attempt(kLeftRearUsbC, 3) < 0);
+    }
+    snap.status[2] = 0x303;
+    assert(!addressCalls && attempt(kLeftRearUsbC, 3) == 0);
+    hub.slot = 9; hub.port = 2; ctx[1] = 0x04020000u;
+    ctx[0] |= 1u << 25;
+    assert(attempt(kLeftRearUsbC, 3) == -5 && addressCalls == 2);
+}
+
 int main() {
     testHubPorts();
     testWiredEndpoint();
+    testLowSpeedCandidate();
     testMouseSlotPlan();
     testUsbBootMouse();
     // Synthetic fixture, not a captured Dell descriptor.
