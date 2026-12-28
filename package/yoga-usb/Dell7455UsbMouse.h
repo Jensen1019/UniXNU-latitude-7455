@@ -122,6 +122,82 @@ public:
 } // namespace dell7455
 
 namespace dell7455 {
+// One reader per configured low-speed Boot mouse, serialized by its owner.
+// The controller must outlive the reader. Quiesce DMA before releasing the
+// slot or arena, including after a fault. No timer or HID sink is installed.
+enum class MousePoll { Waiting, Report, Dropped, Fault, Stopped };
+
+class WiredMouseReader {
+    BootMouseDecoder decoder_{};
+    xhci *host_ = nullptr;
+    xhci_device *device_ = nullptr;
+    uint8_t *buffer_ = nullptr;
+    uint32_t slot_ = 0, dci_ = 0, bytes_ = 0;
+    bool active_ = false;
+
+    MousePoll fault(BootMouseEvent &event) {
+        stop(event);
+        return MousePoll::Fault;
+    }
+public:
+    WiredMouseReader() = default;
+    WiredMouseReader(const WiredMouseReader &) = delete;
+    WiredMouseReader &operator=(const WiredMouseReader &) = delete;
+
+    // One-shot binding. The caller has verified the descriptor, selected
+    // the boot protocol and configured the interrupt endpoint successfully.
+    bool start(uint64_t controller, uint64_t storage, xhci &x, xhci_device &d,
+               const BootMousePipe &pipe, bool bootConfirmed) {
+        xhci_interrupt_plan plan{};
+        if (host_ || controller != kLeftRearUsbC ||
+            !isSecondaryInputController(controller, storage) || !bootConfirmed ||
+            !pipe.configuration || !x.dma || !d.slot || d.slot > x.max_slots ||
+            d.speed != 2 || d.packet0 != 8 || pipe.packetBytes < 3 ||
+            xhci_plan_interrupt_in(d.speed, pipe.endpoint, pipe.packetBytes,
+                                   pipe.intervalMs, &plan) ||
+            !d.ep[plan.dci].base || d.pending[plan.dci])
+            return false;
+        buffer_ = xhci_alloc(&x, 8, 8);
+        if (!buffer_) return false;
+        host_ = &x;
+        device_ = &d;
+        slot_ = d.slot;
+        dci_ = plan.dci;
+        bytes_ = pipe.packetBytes;
+        decoder_.begin(pipe, true);
+        active_ = xhci_post(host_, device_, dci_, buffer_, bytes_) == 1;
+        return active_;
+    }
+
+    // A Fault may carry a release event (changed != 0). Never interpret
+    // Waiting or Dropped as a release. Process at most one report per call.
+    MousePoll poll(BootMouseEvent &event) {
+        event = {};
+        if (!active_) return MousePoll::Stopped;
+        if (device_->slot != slot_ || !device_->pending[dci_])
+            return fault(event);
+        int n = xhci_reap(host_, device_, dci_, bytes_);
+        if (n < 0 || static_cast<uint32_t>(n) > bytes_) return fault(event);
+        if (device_->pending[dci_]) {
+            if (n != 0) return fault(event);
+            return MousePoll::Waiting;
+        }
+        // Copy before rearming: the controller can immediately reuse the DMA buffer.
+        uint8_t report[8]{};
+        for (int i = 0; i < n; ++i) report[i] = buffer_[i];
+        if (xhci_post(host_, device_, dci_, buffer_, bytes_) != 1)
+            return fault(event);
+        return decoder_.decode(report, static_cast<size_t>(n), event)
+                   ? MousePoll::Report : MousePoll::Dropped;
+    }
+
+    // Logical stop only. Do not clear pending TRBs in software.
+    bool stop(BootMouseEvent &event) {
+        active_ = false;
+        return decoder_.disconnect(event);
+    }
+};
+
 // One external high-speed USB 2 hub directly on a root
 // port. The caller must establish the topology and active TT mode first.
 // Words are host-order xHCI slot context DW0..2 for Address Device.

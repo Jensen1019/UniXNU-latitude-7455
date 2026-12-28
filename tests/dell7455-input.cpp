@@ -236,9 +236,77 @@ static void testLowSpeedCandidate() {
     assert(attempt(kLeftRearUsbC, 3) == -5 && addressCalls == 2);
 }
 
+static unsigned pollPosts, pollAllocs;
+static int pollLength;
+static bool pollFailPost;
+static uint8_t *pollBuf;
+extern "C" uint8_t *xhci_alloc(xhci *x, uint64_t bytes, uint64_t alignment) {
+    assert(bytes == 8 && alignment == 8);
+    ++pollAllocs;
+    return x->dma + 32;
+}
+extern "C" int xhci_post(xhci *, xhci_device *d, uint32_t ep, uint8_t *p, uint32_t len) {
+    assert(ep == 3 && len == 4 && !d->pending[ep]);
+    if (pollFailPost) return -1;
+    pollBuf = p;
+    for (unsigned i = 0; i < len; ++i) p[i] = 0;
+    d->pending[ep] = ++pollPosts;
+    return 1;
+}
+extern "C" int xhci_reap(xhci *, xhci_device *d, uint32_t ep, uint32_t len) {
+    assert(ep == 3 && len == 4 && d->pending[ep]);
+    if (pollLength == -2) return 0; // still pending
+    d->pending[ep] = 0;
+    pollBuf[0] = 1; pollBuf[1] = 0xfe; pollBuf[2] = 3; pollBuf[3] = 0xff;
+    return pollLength;
+}
+static void testWiredReader() {
+    xhci x{};
+    xhci_device d{};
+    alignas(8) uint8_t arena[64]{};
+    x.dma = arena; x.max_slots = 8;
+    d.slot = 5; d.speed = 2; d.packet0 = 8; d.ep[3].base = arena;
+    BootMousePipe pipe{1,0,0x81,4,10};
+    WiredMouseReader reader;
+    BootMouseEvent e{};
+    assert(!reader.start(kExternalUsbA,kExternalUsbA,x,d,pipe,true));
+    assert(!reader.start(kLeftFrontUsbC,kExternalUsbA,x,d,pipe,true));
+    assert(!reader.start(kLeftRearUsbC,kExternalUsbA,x,d,pipe,false));
+    assert(!pollAllocs && !pollPosts);
+    assert(reader.start(kLeftRearUsbC,kExternalUsbA,x,d,pipe,true));
+    assert(!reader.start(kLeftRearUsbC,kExternalUsbA,x,d,pipe,true));
+    pollLength = -2;
+    assert(reader.poll(e) == MousePoll::Waiting && pollPosts == 1);
+    pollLength = 4;
+    assert(reader.poll(e) == MousePoll::Report && pollPosts == 2);
+    assert(e.buttons == 1 && e.changed == 1 && e.dx == -2 && e.dy == 3);
+    for (int n : {0,1,2}) {
+        pollLength = n;
+        assert(reader.poll(e) == MousePoll::Dropped && !e.changed);
+    }
+    pollLength = 3;
+    assert(reader.poll(e) == MousePoll::Report && !e.changed && e.buttons == 1);
+    assert(pollAllocs == 1 && pollPosts == 6);
+    assert(reader.stop(e) && e.changed == 1 && !e.buttons && d.pending[3]);
+    assert(reader.poll(e) == MousePoll::Stopped && !e.changed);
+    for (int n : {-1,5,4}) {
+        WiredMouseReader next;
+        d.pending[3] = 0; // simulate quiesced endpoint after teardown
+        assert(next.start(kLeftRearUsbC,kExternalUsbA,x,d,pipe,true));
+        pollLength = 4;
+        assert(next.poll(e) == MousePoll::Report && e.buttons == 1);
+        pollLength = n;
+        pollFailPost = n == 4;
+        assert(next.poll(e) == MousePoll::Fault && e.changed == 1 && !e.buttons);
+        assert(next.poll(e) == MousePoll::Stopped && !e.changed);
+        pollFailPost = false;
+    }
+}
+
 int main() {
     testHubPorts();
     testWiredEndpoint();
+    testWiredReader();
     testLowSpeedCandidate();
     testMouseSlotPlan();
     testUsbBootMouse();
