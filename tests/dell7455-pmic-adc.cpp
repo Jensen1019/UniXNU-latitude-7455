@@ -229,6 +229,66 @@ void testResistanceAndTemperatureConversion() {
     assert(resistanceToMilliC(50000, kTable, 3, milliC) && milliC == 25000);  // below the bottom
 }
 
+// Owner-supplied SYTB observations. Host fixture only, no sensor routing.
+void testDellSytbCurve() {
+    constexpr ThermistorPoint curve[] = {
+        {4251000, -40000},
+        {3004900, -35000},
+        {2148900, -30000},
+        {1553800, -25000},
+        {1135300, -20000},
+        {837800, -15000},
+        {624100, -10000},
+        {469100, -5000},
+        {355600, 0},
+        {271800, 5000},
+        {209400, 10000},
+        {162500, 15000},
+        {127000, 20000},
+        {100000, 25000},
+        {79200, 30000},
+        {63200, 35000},
+        {50700, 40000},
+        {40900, 45000},
+        {33200, 50000},
+        {27100, 55000},
+        {22200, 60000},
+        {18300, 65000},
+        {15200, 70000},
+        {12600, 75000},
+        {10600, 80000},
+        {8890, 85000},
+        {7500, 90000},
+        {6360, 95000},
+        {5410, 100000},
+        {4620, 105000},
+        {3970, 110000},
+        {3420, 115000},
+        {2950, 120000},
+        {2560, 125000},
+    };
+    constexpr size_t n = sizeof(curve) / sizeof(curve[0]);
+    static_assert(n == 34, "complete SYTB fixture");
+    int32_t temp = 0;
+    for (size_t i = 0; i < n; ++i) {
+        const int32_t expected = (static_cast<int32_t>(i) - 8) * 5000;
+        assert(resistanceToMilliC(curve[i].ohms, curve, n, temp));
+        assert(temp == expected);
+        if (i + 1 == n)
+            break;
+        assert(curve[i].ohms > curve[i + 1].ohms);
+        const uint32_t mid = (curve[i].ohms + curve[i + 1].ohms) / 2;
+        assert(resistanceToMilliC(mid, curve, n, temp));
+        assert(temp == expected + 2500);
+    }
+    // Exercise the existing model's endpoint clamping, not a hardware policy.
+    assert(resistanceToMilliC(4251001, curve, n, temp) && temp == -40000);
+    assert(resistanceToMilliC(2559, curve, n, temp) && temp == 125000);
+    uint32_t ohms = 0;
+    assert(adcCodeToResistance(8192, ohms) && ohms == 100000);
+    assert(resistanceToMilliC(ohms, curve, n, temp) && temp == 25000);
+}
+
 } // namespace
 
 int main() {
@@ -241,5 +301,6 @@ int main() {
     testInvalidDataIsRejectedAndStillCleared();
     testBusErrorsAreTerminal();
     testResistanceAndTemperatureConversion();
+    testDellSytbCurve();
     std::puts("Dell 7455 PMIC ADC5 Gen3 model tests passed");
 }
