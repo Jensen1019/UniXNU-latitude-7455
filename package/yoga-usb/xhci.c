@@ -499,6 +499,42 @@ int xhci_configure_endpoints(struct xhci *x, struct xhci_device *d, const uint32
                    (TRB_CONFIGURE_ENDPOINT << 10) | (d->slot << 24), &event, 2000);
 }
 
+/* Keep the bulk storage endpoint configuration path independent. The
+ * caller owns the controller lock and must discard the slot on failure. */
+int xhci_configure_interrupt_in(struct xhci *x, struct xhci_device *d,
+                                uint32_t address, uint32_t packet, uint32_t ms)
+{
+    struct xhci_interrupt_plan p;
+    struct xhci_event event;
+    if (!x || !d || !d->slot || d->slot > x->max_slots ||
+        !d->input_context || !d->device_context || !d->ep[1].base ||
+        (x->context_size != 32 && x->context_size != 64) ||
+        xhci_plan_interrupt_in(d->speed, address, packet, ms, &p))
+        return -1;
+    for (unsigned i = 2; i < XHCI_MAX_DCI; ++i)
+        if (d->ep[i].base) return -1;
+
+    uint8_t *ring = xhci_alloc(x, XHCI_EP_TRBS * XHCI_TRB_SIZE, 64);
+    if (!ring) return -2;
+    ring_init(x, &d->ep[p.dci], ring, XHCI_EP_TRBS);
+    d->pending[p.dci] = 0;
+    memset(d->input_context, 0, x->context_size * 33);
+    volatile uint32_t *control = (volatile uint32_t *)d->input_context;
+    control[1] = 1u | (1u << p.dci);
+    memcpy(input_slot(x, d, 0), d->device_context, 32);
+    volatile uint32_t *slot = (volatile uint32_t *)input_slot(x, d, 0);
+    slot[0] = (slot[0] & 0x07ffffffu) | (p.dci << 27);
+    volatile uint32_t *ep = (volatile uint32_t *)input_slot(x, d, p.dci);
+    ep[0] = p.dw0;
+    ep[1] = p.dw1;
+    ep[2] = (uint32_t)dma_address(x, ring) | 1u;
+    ep[3] = (uint32_t)(dma_address(x, ring) >> 32);
+    ep[4] = p.dw4;
+    barrier();
+    return command(x, dma_address(x, d->input_context),
+                   (TRB_CONFIGURE_ENDPOINT << 10) | (d->slot << 24), &event, 2000);
+}
+
 int xhci_control(struct xhci *x, struct xhci_device *d, uint32_t request_type,
                  uint32_t request, uint32_t value, uint32_t index,
                  uint8_t *buffer, uint32_t length, uint32_t timeout_ms)

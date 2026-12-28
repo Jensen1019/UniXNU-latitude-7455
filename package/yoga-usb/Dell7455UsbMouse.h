@@ -1,5 +1,6 @@
 #pragma once
 #include "Dell7455BoardResources.h"
+#include "xhci.h"
 #include <stddef.h>
 #include <stdint.h>
 
@@ -66,6 +67,21 @@ inline bool findBootMouse(uint64_t controller, uint64_t root, bool lowSpeed,
         return false;
     out = candidate;
     return true;
+}
+
+// Only for the enumerated single-interface low-speed mouse. The caller
+// binds controller to its mapping, sets configuration and confirms Boot
+// protocol. Never use this one-endpoint path on a composite receiver.
+inline int configureWiredMouse(uint64_t controller, uint64_t storage,
+                                xhci &x, xhci_device &child,
+                                const BootMousePipe &pipe, bool bootConfirmed,
+                                unsigned interfaceCount, unsigned endpointCount) {
+    if (!isSecondaryInputController(controller, storage) || !bootConfirmed ||
+        !pipe.configuration || interfaceCount != 1 || endpointCount != 1 ||
+        child.speed != 2 || child.packet0 != 8 || pipe.packetBytes < 3)
+        return -1;
+    return xhci_configure_interrupt_in(&x, &child, pipe.endpoint,
+                                       pipe.packetBytes, pipe.intervalMs);
 }
 
 struct BootMouseEvent {

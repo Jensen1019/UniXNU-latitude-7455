@@ -92,6 +92,35 @@ int xhci_address_device(struct xhci *x, struct xhci_device *d, uint32_t port);
 int xhci_configure_endpoints(struct xhci *x, struct xhci_device *d,
                              const uint32_t *dci, const uint32_t *type,
                              const uint32_t *packet, const uint32_t *burst, uint32_t count);
+/* Low/full-speed interrupt IN only. Produce host-order EP context words
+ * excluding the transfer ring address. USB bInterval is in milliseconds. */
+struct xhci_interrupt_plan {
+    uint32_t dci, dw0, dw1, dw4;
+};
+
+static inline int xhci_plan_interrupt_in(uint32_t speed, uint32_t address,
+                                         uint32_t packet, uint32_t ms,
+                                         struct xhci_interrupt_plan *p)
+{
+    if (!p) return -1;
+    p->dci = p->dw0 = p->dw1 = p->dw4 = 0;
+    if ((speed != 1 && speed != 2) || address < 0x81 || address > 0x8f ||
+        !packet || packet > (speed == 2 ? 8u : 64u) || !ms || ms > 255)
+        return -1;
+    /* Round down to a power of two, expressed in 125 us microframes. */
+    uint32_t exponent = 3;
+    while (ms > 1) { ms >>= 1; ++exponent; }
+    p->dci = 2u * (address & 15u) + 1u;
+    p->dw0 = exponent << 16;
+    p->dw1 = (packet << 16) | (7u << 3) | (3u << 1);
+    p->dw4 = (packet << 16) | packet; /* Max ESIT payload, average TRB length */
+    return 0;
+}
+
+/* Freshly addressed single-interface child with EP0 only. */
+int xhci_configure_interrupt_in(struct xhci *x, struct xhci_device *d,
+                                uint32_t address, uint32_t packet, uint32_t ms);
+
 void xhci_release(struct xhci *x, struct xhci_device *d);
 
 /* Control transfer on EP0. `length` bytes move through `buffer`, which must be

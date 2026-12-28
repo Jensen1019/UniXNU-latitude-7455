@@ -155,8 +155,48 @@ static void testHubPorts() {
     assert(readPorts(kLeftRearUsbC, 32) == HubRead::Descriptor && hubCalls == 1);
 }
 
+// Windows owner capture: port 3, low speed, EP0 8, interrupt IN 81/4/10.
+// Interface number, HID report length and slot are synthetic.
+static unsigned irqCalls;
+extern "C" int xhci_configure_interrupt_in(xhci *, xhci_device *d, uint32_t addr,
+                                           uint32_t packet, uint32_t ms) {
+    ++irqCalls;
+    xhci_interrupt_plan plan{};
+    assert(xhci_plan_interrupt_in(d->speed, addr, packet, ms, &plan) == 0);
+    assert(plan.dci == 3 && plan.dw0 == 0x60000);
+    assert(plan.dw1 == 0x4003e && plan.dw4 == 0x40004);
+    return 0;
+}
+
+static void testWiredEndpoint() {
+    const uint8_t cfg[] = {
+        9,2,34,0,1,1,0,0x80,50, 9,4,0,0,1,3,1,2,0,
+        9,0x21,0x11,1,0,1,0x22,52,0, 7,5,0x81,3,4,0,10
+    };
+    BootMousePipe pipe{};
+    assert(findBootMouse(kLeftRearUsbC,kExternalUsbA,true,cfg,sizeof cfg,pipe));
+    xhci x{};
+    xhci_device child{};
+    child.speed = 2;
+    child.packet0 = 8;
+    assert(configureWiredMouse(kExternalUsbA,kExternalUsbA,x,child,pipe,true,1,1) < 0);
+    assert(configureWiredMouse(kLeftRearUsbC,kExternalUsbA,x,child,pipe,false,1,1) < 0);
+    assert(configureWiredMouse(kLeftRearUsbC,kExternalUsbA,x,child,pipe,true,3,3) < 0);
+    assert(irqCalls == 0);
+    assert(configureWiredMouse(kLeftRearUsbC,kExternalUsbA,x,child,pipe,true,1,1) == 0);
+    assert(irqCalls == 1);
+    xhci_interrupt_plan p{};
+    assert(xhci_plan_interrupt_in(1,0x83,32,1,&p) == 0 && p.dci == 7 && p.dw0 == 0x30000);
+    assert(xhci_plan_interrupt_in(2,0x8f,8,255,&p) == 0 && p.dci == 31 && p.dw0 == 0xa0000);
+    assert(xhci_plan_interrupt_in(2,0x81,9,10,&p) < 0 && !p.dci);
+    assert(xhci_plan_interrupt_in(2,0x81,4,0,&p) < 0);
+    assert(xhci_plan_interrupt_in(2,0x01,4,1,&p) < 0);
+    assert(xhci_plan_interrupt_in(3,0x81,4,1,&p) < 0);
+}
+
 int main() {
     testHubPorts();
+    testWiredEndpoint();
     testMouseSlotPlan();
     testUsbBootMouse();
     // Synthetic fixture, not a captured Dell descriptor.
