@@ -354,6 +354,7 @@ procedure = [
     "Once hardware boots, add battery reporting and evaluate the APSS watchdog arming behavior observed during EL2 handoff."
 ]
 findings = [
+    "2026-12-28: Owner-provided ADC1.bin SYTB observations cover 34 resistance-temperature points from -40 to 125 degrees Celsius. Added host regression coverage for all points, interpolation and endpoint clamping. Stage 3 Host Tests passed at ee28a74, run 52233984444. Physical ADC routing, EC delivery and native fan operation remain unverified. Hardware: NOT RUN for this change.",
     "Local Latitude 7455 owner evidence, 2026-12-25: fan works in Windows but owner reports no rotation and warm chassis in macOS. DSDT FECI (QCOM0D05) depends on PEP0 and I2C6; FAN1 (PNP0C0B) also depends on I2C6 (QUP_0_SE_5). Read-only protocol identification first; no EC writes or thermal stress tests until protection and telemetry verified.",
     "Windows PnP read-only capture: QCOM0D05 binds qcpep (qcpep.wd8380.inf, 1.0.4478.2200; qcpep8380.sys); PNP0C0B binds the ACPI stack. I2C6 is 0x00b94000-0x00b97fff, IRQ 619. These are observed Windows resources, not a validated fan command protocol.",
     "Local DSDT analysis: I2C6.ECDV is a 7-bit device at 0x3b and 100 kHz. FECI dispatches through I2C6._DSM; RFAN is a transaction-based readback, not an MMIO register. No EC transaction executed.",
