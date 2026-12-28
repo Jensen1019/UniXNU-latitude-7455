@@ -58,7 +58,9 @@ jobs:
       - name: Install host tools
         run: |
           set -euo pipefail
-          brew install llvm lld mtools dtc openssl@3 glslang shaderc spirv-tools bison pkgconf ninja rustup blacktop/tap/ipsw
+          brew install llvm lld mtools dtc openssl@3 glslang shaderc spirv-tools bison pkgconf ninja rustup python blacktop/tap/ipsw
+          echo "$(brew --prefix python)/bin" >> "$GITHUB_PATH"
+          export PATH="$(brew --prefix python)/bin:$PATH
           if ! command -v unifdef >/dev/null; then
             brew install unifdef
             echo "$(brew --prefix unifdef)/bin" >> "$GITHUB_PATH"
