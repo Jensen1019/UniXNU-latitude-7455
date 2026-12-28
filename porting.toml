@@ -343,7 +343,7 @@ evidence = []
 id = "power"
 status = "planned"
 components = []
-paths = ["package/yoga-usb/YogaTelemetry.h", "package/yoga-usb/YogaUsbTransport.cpp", "package/*Power*", "package/yoga-usb/Dell7455EcProtocol.h", "package/yoga-usb/Dell7455ThermalReporter.h", "package/yoga-usb/Dell7455PmicAdc.h", "tests/dell7455-thermal.cpp", "tests/dell7455-pmic-adc.cpp", "tests/dell7455-dsdt-evidence.py"]
+paths = ["package/yoga-usb/YogaTelemetry.h", "package/yoga-usb/YogaUsbTransport.cpp", "package/*Power*", "package/yoga-usb/Dell7455EcProtocol.h", "package/yoga-usb/Dell7455ThermalReporter.h", "package/yoga-usb/Dell7455ThermalMap.h", "package/yoga-usb/Dell7455PmicAdc.h", "tests/dell7455-thermal.cpp", "tests/dell7455-pmic-adc.cpp", "tests/dell7455-dsdt-evidence.py"]
 inputs = [
     "Battery and charging managed through pmic-glink and the ADSP; USB-C PD observed at 29-32 W on both ports in the field notes."
 ]
@@ -354,6 +354,7 @@ procedure = [
     "Once hardware boots, add battery reporting and evaluate the APSS watchdog arming behavior observed during EL2 handoff."
 ]
 findings = [
+    "2026-12-28 owner evidence from Dell 7455 Windows captures and DSDT. Four oem281.inf NSTC resources pair SYS_THERM1..6 with QCOM0C5E..0C63. UID 1 zones TZ71..76 forward EC ids 02..07. ADC1.bin CHAN and VTCH candidate bytes are 4a/4b/44/45/46/47. TZ77 and id 08 are firmware-only in this sample. The physical input, SID, calibration and sensor location remain unverified. Host evidence only. Hardware: NOT RUN for this change.",
     "2026-12-28: Owner-provided ADC1.bin SYTB observations cover 34 resistance-temperature points from -40 to 125 degrees Celsius. Added host regression coverage for all points, interpolation and endpoint clamping. Stage 3 Host Tests passed at ee28a74, run 52233984444. Physical ADC routing, EC delivery and native fan operation remain unverified. Hardware: NOT RUN for this change.",
     "Local Latitude 7455 owner evidence, 2026-12-25: fan works in Windows but owner reports no rotation and warm chassis in macOS. DSDT FECI (QCOM0D05) depends on PEP0 and I2C6; FAN1 (PNP0C0B) also depends on I2C6 (QUP_0_SE_5). Read-only protocol identification first; no EC writes or thermal stress tests until protection and telemetry verified.",
     "Windows PnP read-only capture: QCOM0D05 binds qcpep (qcpep.wd8380.inf, 1.0.4478.2200; qcpep8380.sys); PNP0C0B binds the ACPI stack. I2C6 is 0x00b94000-0x00b97fff, IRQ 619. These are observed Windows resources, not a validated fan command protocol.",

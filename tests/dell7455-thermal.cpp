@@ -1,3 +1,4 @@
+#include "Dell7455ThermalMap.h"
 #include "Dell7455EcProtocol.h"
 #include "Dell7455ThermalReporter.h"
 #include <cassert>
@@ -118,6 +119,35 @@ void testFanRpmFrames() {
     assert(!decodeFanRpmAmlBuffer(badLength, sizeof badLength, rpm, status));
     assert(!decodeFanRpmAmlBuffer(aml, sizeof aml - 1, rpm, status));
     assert(!decodeFanRpmAmlBuffer(nullptr, sizeof aml, rpm, status));
+}
+
+void testDellThermalEvidence() {
+    constexpr uint8_t channels[] = {0x4a, 0x4b, 0x44, 0x45, 0x46, 0x47, 0x48};
+    static_assert(sizeof(kThermalRoutes) / sizeof(kThermalRoutes[0]) == 7);
+    uint8_t verified[kThermalMaxThermistors] = {};
+    size_t count = 0;
+    for (size_t i = 0; i < 7; ++i) {
+        const auto &r = kThermalRoutes[i];
+        assert(r.ecId == i + 2 && r.zone == i + 71 && r.sysTherm == i + 1);
+        assert(r.qcomDevice == 0x0c5e + i && r.uid == 1);
+        assert(r.candidateChannel == channels[i]);
+        assert(r.observedInWindows == (i < 6));
+        assert(observedThermalZone(r.qcomDevice, 1) == (i < 6 ? &r : nullptr));
+        assert(!observedThermalZone(r.qcomDevice, 0));
+        assert(!observedThermalZone(r.qcomDevice, 257));
+        if (hasVerifiedThermalSource(r.ecId))
+            verified[count++] = r.ecId;
+    }
+    assert(!observedThermalZone(0x0c5a, 1));
+    assert(!observedThermalZone(0x0c65, 1));
+    assert(!hasVerifiedThermalSource(1) && count == 0);
+    ThermalReporter reporter(verified, count);
+    MockSink sink;
+    for (const auto &r : kThermalRoutes)
+        reporter.update(r.ecId, 350, 0);
+    assert(reporter.tick(0, sink.api()) == 0);
+    assert(reporter.tick(kPeriod, sink.api()) == 0);
+    assert(sink.attempts == 0);
 }
 
 void testSilentWithoutVerifiedMapping() {
@@ -383,6 +413,7 @@ void testMissingSinkIsBlindThenASendFault() {
 int main() {
     testTemperatureReportFrame();
     testFanRpmFrames();
+    testDellThermalEvidence();
     testSilentWithoutVerifiedMapping();
     testReportsOnlyValidFreshMappedReadings();
     testReportingNeedsSuccessfulDelivery();
