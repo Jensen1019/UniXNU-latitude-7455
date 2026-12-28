@@ -17,6 +17,7 @@
 
 namespace {
 IOService *pending;
+IOService *gopPresenter;
 bool initialized;
 PE_Video panel;
 unsigned offered, retired, copied, rejected, faults, clients, stage, lastHz;
@@ -40,6 +41,11 @@ extern void yoga_software_aes_probe(void);
 extern void yoga_ethernet_probe(void);
 void native_legacy_display_static_init(void) __asm__("__GLOBAL__sub_I_NativeLegacyDisplay.cpp");
 IOService *native_legacy_display_allocate(void);
+void native_gop_static_init(void) __asm__("__GLOBAL__sub_I_NativeGOPPresenter.cpp");
+IOService *native_gop_presenter_create(void);
+void native_gop_presenter_set_source(IOService *, IOService *);
+bool native_gop_gpu_offer(IOService *, void *, IOMemoryDescriptor *,
+                          uint64_t, uint32_t, uint32_t, uint32_t);
 
 void native_legacy_display_probe(void) {
     if (initialized) return;
@@ -47,6 +53,7 @@ void native_legacy_display_probe(void) {
     void *handle = OSMetaClass::preModLoad(g_kernel_kmod_info.name);
     if (!handle) { IOLog("Yoga FB: no loader context\n"); return; }
     native_legacy_display_static_init();
+    native_gop_static_init();
     auto rc = OSMetaClass::postModLoad(handle);
     if (rc || PE_current_console(&panel) || !valid(panel)) {
         IOLog("Yoga FB: registration=%x or unsupported GOP\n", (unsigned)rc);
@@ -112,7 +119,30 @@ void native_legacy_display_late_probe(void) {
         }
     }
     bool started = linked && display->start(nub);
+
+    // Start the optional GOP presenter only after the legacy display.
+    // Failure is non-fatal: the existing CPU transfer path remains available.
     if (started) {
+        IOService *presenter = native_gop_presenter_create();
+        bool presenterAttached = false;
+        bool presenterStarted = false;
+
+        if (presenter && presenter->init()) {
+            native_gop_presenter_set_source(presenter, nub);
+            // Keep the presenter outside the display node. Only memory comes from nub.
+            presenterAttached = presenter->attach(parent);
+            presenterStarted = presenterAttached && presenter->start(parent);
+        }
+
+        if (presenterStarted) {
+            __atomic_store_n(&gopPresenter, presenter, __ATOMIC_RELEASE);
+            IOLog("Yoga GOP: presenter online\n");
+        } else {
+            if (presenterAttached) presenter->detach(parent);
+            if (presenter) presenter->release();
+            IOLog("Yoga GOP: presenter unavailable; CPU fallback\n");
+        }
+
         // Publish the fully attached DT provider for catalogue matching.
         nub->registerService();
     }
@@ -143,13 +173,13 @@ bool native_legacy_gop_mapping_observed(IOService *, IOMemoryMap *map, uint32_t 
 bool native_legacy_prepare_scanout(void) {
     return !ml_at_interrupt_context() && ml_get_interrupts_enabled();
 }
-bool native_legacy_gpu_offer(void *, IOMemoryDescriptor *mem, uint64_t stride,
-                             uint32_t w, uint32_t h, uint32_t fmt) {
-    if (count(offered) == 1)
-        IOLog("Yoga GPU: IOSurface %ux%u fmt=%x stride=%llu bytes=%llu no owned ring, CPU fallback\n",
-              w, h, fmt, stride, mem ? (uint64_t)mem->getLength() : 0ULL);
-    // Never acknowledge a GPU handoff without a mapped surface and a completion path.
-    return false;
+bool native_legacy_gpu_offer(void *display, IOMemoryDescriptor *mem,
+                             uint64_t stride, uint32_t w, uint32_t h,
+                             uint32_t fmt) {
+    count(offered);
+    IOService *presenter = __atomic_load_n(&gopPresenter, __ATOMIC_ACQUIRE);
+    return presenter &&
+        native_gop_gpu_offer(presenter, display, mem, stride, w, h, fmt);
 }
 void native_legacy_transfer_observed(IOReturn rc, const void *, uint64_t bytes) {
     if (rc || !bytes) {
@@ -197,10 +227,6 @@ __attribute__((noreturn)) void native_legacy_backend_guard(unsigned slot,void *,
 // Live Adreno740 (libAdreno740.a) provides native_adreno_fences*, display watch,
 // and native_gpu_trace_* hooks. GPU direct-scanout handoff stays disabled until
 // NativeGOPPresenter + AdrenoMetal userland bundle arrive in the next round.
-IOReturn native_gop_handoff_call(uint32_t, task_t, const void *, size_t, void *, size_t) {
-    return kIOReturnUnsupported;
-}
-IOMemoryDescriptor *native_gop_handoff_memory(void) { return nullptr; }
 void yoga_display_report(void) {
     IOLog("Yoga FB: clients=%u offers=%u copies=%u retired=%u rejected=%u errors=%u stage=%u hz=%u\n",
           sample(clients),sample(offered),sample(copied),sample(retired),sample(rejected),sample(faults),sample(stage),sample(lastHz));

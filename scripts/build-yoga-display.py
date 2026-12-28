@@ -87,6 +87,31 @@ TRIPLE = ctx['TRIPLE']
 sdk = ctx['sdk']
 llvm = ctx['llvm']
 
+# Explicitly build NativeGOPPresenter: the pinned upstream recipe's
+# presenter build section is after the board-specific truncation point.
+gop_driver = tree / 'scripts/build-arm-driver.py'
+run(['python3', gop_driver, 'NativeGOPPresenter'])
+
+gop_out = tree / 'build/native-gop-presenter'
+gop_object = gop_out / 'NativeGOPPresenter.o'
+gop_late = gop_out / 'NativeGOPPresenter.late.o'
+
+if not gop_object.is_file():
+    raise SystemExit('NativeGOPPresenter.o was not produced')
+
+run([
+    llvm / 'llvm-objcopy',
+    '--remove-section=__DATA,__mod_init_func',
+    '--globalize-symbol=__GLOBAL__sub_I_NativeGOPPresenter.cpp',
+    gop_object,
+    gop_late
+])
+
+if not gop_late.is_file():
+    raise SystemExit('NativeGOPPresenter.late.o was not produced')
+
+print('Yoga GOP Presenter object prepared:', gop_late)
+
 import struct
 import subprocess
 
@@ -249,10 +274,11 @@ archive = out / 'libNativeLegacyDisplay.late.a'
 archive.unlink(missing_ok=True)
 ctx['run'](['xcrun', 'ar', 'rcs', archive, ctx['late'], out / 'original-bindings.o',
             out / 'original-addresses.o', out / 'LegacyDisplayProbe.o', out / 'LegacyDisplaySupport27.o',
-            *extra_objects])
+            gop_late, *extra_objects])
 sources = [builder, abi_path, probe, driver, compiler, staged, Path(__file__).resolve(), *extra_sources,
            *sorted((tree / 'drivers/GopFramebuffer').glob('*.h')),
-           tree / 'drivers/GopFramebuffer/NativeLegacyDisplay.cpp']
+           tree / 'drivers/GopFramebuffer/NativeLegacyDisplay.cpp',
+           tree / 'drivers/GopFramebuffer/NativeGOPPresenter.cpp']
 sha = ctx['sha']
 report = dict(source_sha256={str(p): sha(p) for p in sources},
               archive_sha256=sha(archive), kernelcache_sha256=ctx['abi']['kernelcache_sha256'],

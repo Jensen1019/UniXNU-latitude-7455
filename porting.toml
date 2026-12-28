@@ -123,6 +123,7 @@ procedure = [
     "Confirm console text renders through the GOP extent at the first boot."
 ]
 findings = [
+    "2026-12-28: Integrate NativeGOPPresenter initialization and separate provider attachment. Preserve legacy CPU fallback. Hardware: NOT RUN.",
     "Local Latitude 7455 owner evidence, 2026-12-25: macOS welcome animation rendered, but sluggish and intermittent corruption reported. Log snapshot 103, CRC verified, framebuffer 2560x1596 stride 10240; after WindowServer opens: 6 clients, offers=0 copies=0 vsync=0 validated=0. Actual rendering and refresh path remain unverified.",
     "Synced scripts/build-yoga-display.py from ccmd16/UniXNU-yoga-slim7x 2ad5ffd9a88fc9cc5e6eb3a124ef29a65edeb5f5 (08ca574 and ff7aa8e): NativeLegacyDisplay accepts 2-plane b3a8 XR10 swaps, derives the plane-0 stride and converts plane 0 to BGRA8888 for the GOP scanout. On the Yoga baseline this kept WindowServer alive and submitting swaps. The patch targets match GopFramebuffer 632d260efe314b07a481d260367b4d4984a2c4b2, which this repository pins too. Hardware: NOT RUN on Latitude 7455 (panel 2560x1600 against 2944x1840 on the Yoga).",
     "On Linux the dp_aux_backlight device exists with max_brightness 0 (brightness broken, LP #2159387 family); Stage 1 does not attempt backlight control, and GopFramebuffer scanout does not depend on it.",
@@ -157,6 +158,7 @@ procedure = [
     "Deploy the latitude-7455-usb-root-esp artifact to a FAT32 ESP on an external USB disk, boot it, and verify APFS mounts through the USB block path."
 ]
 findings = [
+    "2026-12-28: GOP presenter integration changes display code and archive composition only. No USB storage transport, NVMe or boot media changes. Hardware: NOT RUN.",
     "2026-12-28: Added a host-only USB hub mouse routing model. The external USB-A storage controller remains excluded. No runtime xHCI, DMA, storage enumeration or boot media changes. Hardware: NOT RUN.",
     "2026-12-28: USB mouse parsing is host tested with synthetic data only. The right USB-A root controller is excluded. No changes to xHCI, DMA, storage enumeration or media. Hardware: NOT RUN for this change.",
     "2026-12-28: Dell7455ThermalMap.h added for host-side thermal mapping evidence. Stage 3 host tests passed in run 52237535306. No storage transport, USB root, NVMe or block device behavior changed. Hardware: NOT RUN for this change.",
@@ -195,6 +197,7 @@ procedure = [
     "Build the GPU addon with tools/build-yoga-gpu-addon-ci.py in CI and package it as kernel.macho.gpuaddon."
 ]
 findings = [
+    "2026-12-28: Connect GOP frame offers and restore offer accounting with atomic presenter publication. GPU client operation remains unverified. Hardware: NOT RUN.",
     "Local Latitude 7455 owner evidence, 2026-12-25: log snapshot 103 CRC verified, panic=0, GPU selftest stage 11 status 0, Metal stage 5 registered, WindowServer opens accelerator; one GPU mapfail rc0=e00002c7, marks=0 and no verified display swaps. Do not claim working Metal acceleration from selftest alone.",
     "Correction to the marks=0 interpretation, 2026-12-25 22:58 (snapshot 103): NativeAdrenoPluginOpenType is 0x4147 (16711) in drivers/Adreno740/NativeAdrenoPublish.cpp, and only that open type is served. WindowServer's 'open AGXAccelerator type=16711 result=0' therefore proves the NativeAdrenoMetal userland plugin loaded and connected; progress markers use (0x4147 << 16) | value, so marks=0 only means optional diagnostics were not emitted and does not prove initWithAcceleratorPort: never started. The GPU addon wrote 5/5 files and union-mounted cleanly (GPUBundles stage 5 status 0). With offers=0 copies=0 vsync=0 and AppleDisplayManager missing (e00002f0), the remaining bottleneck is display/present negotiation or swap submission rather than plugin loading. See HANDOVER.md section 12",
   "Local Windows DriverStore evidence: qcdxkmsuc8380.mbn is 12088 bytes, SHA256 950f17eb439326548cba20603b30cda653d612d1564feb397ddbd92987f0e8ac. Native Ubuntu console reported failure to load this firmware and repeated GPU/GMU initialization errors; supplying the matching blob is not yet tested.",
