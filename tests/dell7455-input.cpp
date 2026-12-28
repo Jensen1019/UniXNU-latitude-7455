@@ -1,3 +1,4 @@
+#include "Dell7455UsbHub.h"
 #include "Dell7455UsbMouse.h"
 #include "Dell7455BoardResources.h"
 #include "Dell7455I2cHid.h"
@@ -105,7 +106,57 @@ static void testMouseSlotPlan() {
     assert(!planMouseSlot(kExternalUsbA, kExternalUsbA, 2, 7, 4, 1, 1, false, plan));
 }
 
+// Replace EP0 only in this host executable. No hardware access.
+static unsigned hubCalls, failAt, fixturePorts;
+extern "C" int xhci_control(xhci *, xhci_device *, uint32_t type, uint32_t request,
+                            uint32_t value, uint32_t index, uint8_t *buf,
+                            uint32_t length, uint32_t timeout) {
+    assert(timeout == 250);
+    ++hubCalls;
+    if (hubCalls == 1) {
+        assert(type == 0xa0 && request == 6 && value == 0x2900 && !index && length == 7);
+        buf[0] = 9; buf[1] = 0x29; buf[2] = fixturePorts;
+    } else {
+        assert(type == 0xa3 && !request && !value && length == 4);
+        assert(index == hubCalls - 1 && index <= fixturePorts);
+        buf[0] = index == 1 ? 3 : 8;
+        buf[1] = index == 1 ? 1 : 0;
+        buf[2] = 1; buf[3] = 0;
+    }
+    return hubCalls == failAt ? -1 : static_cast<int>(length);
+}
+
+static void testHubPorts() {
+    xhci x{};
+    xhci_device hub{};
+    uint8_t arena[64]{};
+    x.dma = arena; x.dma_size = x.dma_used = sizeof arena;
+    x.max_ports = 4; x.max_slots = 8;
+    hub.speed = 3; hub.port = 2; hub.slot = 4; hub.ep[1].base = arena;
+    HubSnapshot out{};
+    auto readPorts = [&](uint64_t base, unsigned offset) {
+        hubCalls = 0;
+        return readHubPorts(base, kExternalUsbA, x, hub, arena + offset, out);
+    };
+    fixturePorts = 2;
+    assert(readPorts(kExternalUsbA, 32) == HubRead::WrongController && !hubCalls);
+    assert(readPorts(kLeftRearUsbC, 58) == HubRead::InvalidBuffer && !hubCalls);
+    hub.speed = 2;
+    assert(readPorts(kLeftRearUsbC, 32) == HubRead::InvalidHub && !hubCalls);
+    hub.speed = 3;
+    assert(readPorts(kLeftRearUsbC, 32) == HubRead::Ok && hubCalls == 3);
+    assert(out.ports == 2 && out.powered == 1 && out.connected == 1);
+    assert(out.enabled == 1 && out.overCurrent == 2 && out.change[1] == 1);
+    failAt = 3;
+    assert(readPorts(kLeftRearUsbC, 32) == HubRead::Transfer && hubCalls == 3);
+    assert(!out.ports && !out.connected && !out.status[0]);
+    failAt = 0;
+    fixturePorts = 16;
+    assert(readPorts(kLeftRearUsbC, 32) == HubRead::Descriptor && hubCalls == 1);
+}
+
 int main() {
+    testHubPorts();
     testMouseSlotPlan();
     testUsbBootMouse();
     // Synthetic fixture, not a captured Dell descriptor.
