@@ -157,6 +157,7 @@ procedure = [
     "Deploy the latitude-7455-usb-root-esp artifact to a FAT32 ESP on an external USB disk, boot it, and verify APFS mounts through the USB block path."
 ]
 findings = [
+    "2026-12-28: Added a host-only USB hub mouse routing model. The external USB-A storage controller remains excluded. No runtime xHCI, DMA, storage enumeration or boot media changes. Hardware: NOT RUN.",
     "2026-12-28: USB mouse parsing is host tested with synthetic data only. The right USB-A root controller is excluded. No changes to xHCI, DMA, storage enumeration or media. Hardware: NOT RUN for this change.",
     "2026-12-28: Dell7455ThermalMap.h added for host-side thermal mapping evidence. Stage 3 host tests passed in run 52237535306. No storage transport, USB root, NVMe or block device behavior changed. Hardware: NOT RUN for this change.",
     "Synced package/yoga-usb/YogaAdrenoRuntime.cpp from ccmd16/UniXNU-yoga-slim7x 2ad5ffd9a88fc9cc5e6eb3a124ef29a65edeb5f5 (GPU IRQ and diagnostics only): the USB storage, root, data overlay and data journal sources are untouched, as in the Yoga record for c09c433.",
