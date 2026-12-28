@@ -103,3 +103,30 @@ public:
     }
 };
 } // namespace dell7455
+
+namespace dell7455 {
+// Host model only. One external high-speed USB 2 hub directly on a root
+// port. The caller must establish the topology and active TT mode first.
+// Words are host-order xHCI slot context DW0..2 for Address Device.
+struct MouseSlotPlan {
+    uint32_t info, rootPort, translator;
+};
+
+inline bool planMouseSlot(uint64_t controller, uint64_t storage,
+                          unsigned rootPort, unsigned hubSlot, unsigned ports,
+                          unsigned downstream, unsigned childSpeed,
+                          bool multiTT, MouseSlotPlan &out) {
+    out = {};
+    if (!isSecondaryInputController(controller, storage) ||
+        !rootPort || rootPort > 255 || !hubSlot || hubSlot > 255 ||
+        !ports || ports > 15 || !downstream || downstream > ports ||
+        (childSpeed != 1 && childSpeed != 2))
+        return false;
+    // The child's speed is full (1) or low (2), never inherited from the hub.
+    out.info = downstream | (childSpeed << 20) | (multiTT ? 1u << 25 : 0u) |
+               (1u << 27);
+    out.rootPort = rootPort << 16;
+    out.translator = hubSlot | (downstream << 8);
+    return true;
+}
+} // namespace dell7455

@@ -81,7 +81,32 @@ static void testUsbBootMouse() {
     assert(!decoder.decode(data, 3, e) && !decoder.disconnect(e));
 }
 
+static void testMouseSlotPlan() {
+    MouseSlotPlan plan{};
+    auto route = [&](unsigned root, unsigned slot, unsigned ports,
+                     unsigned port, unsigned speed, bool multi) {
+        return planMouseSlot(kLeftRearUsbC, kExternalUsbA, root, slot,
+                             ports, port, speed, multi, plan);
+    };
+    // Synthetic numbers only. Hub slot 7, root port 2, child port 3.
+    assert(route(2, 7, 4, 3, 2, false));
+    assert(plan.info == 0x08200003 && plan.rootPort == 0x20000 &&
+           plan.translator == 0x307);
+    assert(route(2, 7, 4, 4, 1, true));
+    assert(plan.info == 0x0a100004 && plan.rootPort == 0x20000 &&
+           plan.translator == 0x407);
+    assert(!route(2, 7, 4, 5, 1, false));
+    assert(!plan.info && !plan.rootPort && !plan.translator);
+    assert(!route(2, 7, 4, 0, 1, false));
+    assert(!route(2, 7, 16, 1, 1, false));
+    assert(!route(2, 7, 4, 1, 3, false));
+    assert(!route(0, 7, 4, 1, 1, false));
+    assert(!route(2, 0, 4, 1, 1, false));
+    assert(!planMouseSlot(kExternalUsbA, kExternalUsbA, 2, 7, 4, 1, 1, false, plan));
+}
+
 int main() {
+    testMouseSlotPlan();
     testUsbBootMouse();
     // Synthetic fixture, not a captured Dell descriptor.
     uint8_t raw[30] = {};
