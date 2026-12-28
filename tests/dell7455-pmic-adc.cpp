@@ -2,6 +2,7 @@
 #include <cassert>
 #include <cstdio>
 #include <cstring>
+#include <initializer_list>
 using namespace dell7455;
 
 static_assert(kAdcSdamVadc == 0x9000 && kAdcSdamThermalMonitor == 0x9100,
@@ -80,6 +81,118 @@ struct MockPmic {
 
 AdcChannelConfig thermistor() {
     return AdcChannelConfig{0x01, kAdcChannelAmux1Thm, kAdcCalRatiometric, 0x02, 0x01, 0x02};
+}
+
+// Host-only SPMI transaction model. The bus SID identifies the SDAM,
+// independent of the sensor SID in the ADC configuration payload.
+// Linux 87b69755cfd3 drivers/spmi/spmi-pmic-arb.c bounds transfers at
+// eight bytes. Restrict this fixture to the single VADC peripheral.
+struct VadcSpmiModel {
+    MockPmic pmic;
+    enum class Result { Ok, Denied, Timeout, Fault };
+    Result result = Result::Ok;
+    struct Transfer {
+        uint16_t address;
+        bool write;
+        uint8_t countMinusOne;
+        uint32_t words[2];
+    };
+    Transfer log[16] = {};
+    size_t used = 0;
+
+    bool transfer(uint32_t sid, uint16_t base, uint16_t offset,
+                  uint8_t *dst, const uint8_t *src, size_t count) {
+        if (sid != kAdcSpmiSid || base != kAdcSdamVadc ||
+            (src == nullptr) == (dst == nullptr) ||
+            count == 0 || count > 8 || offset > 256u - count ||
+            used == sizeof(log) / sizeof(log[0]))
+            return false;
+        const auto address = static_cast<uint16_t>(base + offset);
+        auto &t = log[used++];
+        t = Transfer{address, src != nullptr, static_cast<uint8_t>(count - 1), {0, 0}};
+        if (result != Result::Ok)
+            return false;
+
+        uint8_t bytes[8] = {};
+        if (!src && !MockPmic::read(&pmic, base, offset, bytes, count))
+            return false;
+        for (size_t i = 0; i < count; ++i)
+            t.words[i / 4] |= static_cast<uint32_t>(src ? src[i] : bytes[i]) << (8 * (i % 4));
+        for (size_t i = 0; i < count; ++i)
+            bytes[i] = static_cast<uint8_t>(t.words[i / 4] >> (8 * (i % 4)));
+        if (src)
+            return MockPmic::write(&pmic, base, offset, bytes, count);
+        std::memcpy(dst, bytes, count);
+        return true;
+    }
+
+    AdcSpmiBus bus() {
+        return {
+            [](void *ctx, uint16_t base, uint16_t off, uint8_t *p, size_t n) {
+                return static_cast<VadcSpmiModel *>(ctx)->transfer(kAdcSpmiSid, base, off, p, nullptr, n);
+            },
+            [](void *ctx, uint16_t base, uint16_t off, const uint8_t *p, size_t n) {
+                return static_cast<VadcSpmiModel *>(ctx)->transfer(kAdcSpmiSid, base, off, nullptr, p, n);
+            },
+            this
+        };
+    }
+};
+
+void testSpmiTransferBounds() {
+    VadcSpmiModel m;
+    uint8_t data[8] = {1, 2, 3, 0x84, 5, 6, 7, 0xff};
+    for (size_t n : {size_t(0), size_t(9), static_cast<size_t>(-1)})
+        assert(!m.transfer(0, 0x9000, 0, nullptr, data, n));
+    assert(!m.transfer(1, 0x9000, 0, data, nullptr, 1));
+    assert(!m.transfer(0, 0x9100, 0, nullptr, data, 1));
+    assert(!m.transfer(0, 0x9000, 0xf9, nullptr, data, 8));
+    assert(!m.transfer(0, 0x9000, 0xffff, data, nullptr, 1));
+    assert(!m.transfer(0, 0x9000, 0, nullptr, nullptr, 1));
+    assert(!m.transfer(0, 0x9000, 0, data, data, 1));
+    assert(m.used == 0 && m.pmic.reads == 0 && m.pmic.writes == 0);
+    uint8_t out[8] = {};
+    for (size_t n = 1; n <= 8; ++n) {
+        assert(m.transfer(0, 0x9000, 0xf8, nullptr, data, n));
+        assert(m.transfer(0, 0x9000, 0xf8, out, nullptr, n));
+        assert(std::memcmp(out, data, n) == 0);
+        assert(m.log[m.used - 1].countMinusOne == n - 1);
+    }
+    assert(m.log[15].words[0] == 0x84030201u && m.log[15].words[1] == 0xff070605u);
+    assert(!m.transfer(0, 0x9000, 0, out, nullptr, 1)); // Full log.
+}
+
+void testSpmiAdcSequence() {
+    VadcSpmiModel m;
+    Adc5Gen3Read adc(thermistor(), 0);
+    m.pmic.handshakeReady();
+    assert(adc.step(m.bus(), 0) == AdcStatus::Busy);
+    assert(m.used == 5 && m.log[2].address == 0x904f && !m.log[2].write);
+    const auto &cfg = m.log[3];
+    assert(cfg.write && cfg.address == 0x904f && cfg.countMinusOne == 6);
+    assert(cfg.words[0] == 0x18018001u && cfg.words[1] == 0x00024481u);
+    assert(m.log[4].address == 0x90e5 && m.log[4].write);
+    m.pmic.conversionDone(0x1234);
+    assert(adc.step(m.bus(), 1) == AdcStatus::Done && adc.code() == 0x1234);
+    assert(m.used == 11 && m.log[7].address == 0x905c && !m.log[7].write);
+    assert(m.log[7].countMinusOne == 1 && m.log[7].words[0] == 0x1234);
+    assert(adc.step(m.bus(), 2) == AdcStatus::Done && m.used == 11);
+}
+
+void testSpmiFailures() {
+    using Result = VadcSpmiModel::Result;
+    for (auto error : {Result::Denied, Result::Timeout, Result::Fault}) {
+        VadcSpmiModel m;
+        m.result = error;
+        uint8_t value = 0x55;
+        assert(!m.transfer(0, 0x9000, 0x45, &value, nullptr, 1) && value == 0x55);
+        assert(!m.transfer(0, 0x9000, 0x45, nullptr, &value, 1));
+        assert(m.pmic.writes == 0 && m.pmic.reads == 0);
+        Adc5Gen3Read adc(thermistor(), 0);
+        assert(adc.step(m.bus(), 0) == AdcStatus::BusError);
+        m.result = Result::Ok;
+        assert(adc.step(m.bus(), 1) == AdcStatus::BusError && m.used == 3);
+    }
 }
 
 // Handshake accepted at atUs, then the seven-byte block and the conversion request.
@@ -292,6 +405,9 @@ void testDellSytbCurve() {
 } // namespace
 
 int main() {
+    testSpmiTransferBounds();
+    testSpmiAdcSequence();
+    testSpmiFailures();
     testSuccessfulConversionWritesTheDocumentedSequence();
     testBaseIsRoutedThroughTheBus();
     testHandshakeWaitsThenTimesOut();
