@@ -184,7 +184,16 @@ jobs:
         working-directory: UniXNU
         run: |
           set -euo pipefail
-          git -C "$UNIXNU_OUT_DIR/tree/drivers/ArmCpu" apply "$GITHUB_WORKSPACE/UniXNU-latitude-7455/patches/armcpu/hamoa-12-cpu.patch"
+          cpu_dir="$UNIXNU_OUT_DIR/tree/drivers/ArmCpu"
+          cpu_patch="$GITHUB_WORKSPACE/UniXNU-latitude-7455/patches/armcpu/hamoa-12-cpu.patch"
+          if git -C "$cpu_dir" apply --reverse --check "$cpu_patch"; then
+            echo "ArmCpu patch already applied"
+          elif git -C "$cpu_dir" apply --check "$cpu_patch"; then
+            git -C "$cpu_dir" apply "$cpu_patch"
+          else
+            echo "ArmCpu patch mismatch"
+            exit 1
+          fi
           ./unixnu build kernel --skip-prelink
 
       - name: Prelink the macOS kernel and extensions
