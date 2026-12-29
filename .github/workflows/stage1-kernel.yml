@@ -194,6 +194,22 @@ jobs:
             echo "ArmCpu patch mismatch"
             exit 1
           fi
+          python3 - <<'PYFIX'
+          from pathlib import Path
+          import os
+          root = Path(os.environ["UNIXNU_OUT_DIR"]) / "tree"
+          p = root / "scripts/prepare-xnu-source.py"
+          s = p.read_text()
+          for old, new in [
+              ("for attempt in range(3):", "for attempt in range(8):"),
+              ("if attempt == 2:", "if attempt == 7:"),
+              ("max_workers=4", "max_workers=2"),
+          ]:
+              if s.count(old) != 1:
+                  raise SystemExit("上游脚本结构不匹配")
+              s = s.replace(old, new, 1)
+          p.write_text(s)
+          PYFIX
           ./unixnu build kernel --skip-prelink
 
       - name: Prelink the macOS kernel and extensions
