@@ -134,7 +134,7 @@ jobs:
           formatter="$RUNNER_TEMP/prepare_qemu_isc.py"
           curl --fail --silent --show-error --retry 3 -o "$formatter" 'https://raw.githubusercontent.com/CrossDarwin/macOS-ForSheng/ca57db73c066162323e77156a9f0f1d72b1de4ff/scripts/prepare_qemu_isc.py'
           echo "2c74e18057449e92e51afa670dfd84e73ba6e1e5f99eedf9985f50807cc44410  $formatter" | shasum -a 256 -c -
-          sudo python3 "$formatter" --output "$RUNNER_TEMP/yoga-isc"
+          python3 "$formatter" --output "$RUNNER_TEMP/yoga-isc"
           python3 UniXNU-latitude-7455/tools/pack-yoga-isc.py "$RUNNER_TEMP/yoga-isc" "$RUNNER_TEMP/YogaIscSeed.h"
           clang++ -std=c++17 -Wall -Werror -IUniXNU-latitude-7455/package/yoga-usb -I"$RUNNER_TEMP" UniXNU-latitude-7455/tests/yoga-isc.cpp -o "$RUNNER_TEMP/test-isc"
           "$RUNNER_TEMP/test-isc" "$RUNNER_TEMP/yoga-isc/isc.raw"
