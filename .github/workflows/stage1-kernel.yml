@@ -52,6 +52,11 @@ jobs:
             scripts
           persist-credentials: false
 
+      - name: Check disk before Install host tools
+        run: |
+          df -h "$GITHUB_WORKSPACE"
+          sysctl -n hw.memsize
+
       - name: Install host tools
         run: |
           set -euo pipefail
@@ -112,6 +117,11 @@ jobs:
         run: |
           clang++ -std=c++17 -Wall -Wextra -Werror -IUniXNU-latitude-7455/package/yoga-usb UniXNU-latitude-7455/tests/dell7455-geni.cpp -o "$RUNNER_TEMP/dell7455-geni-test"
           "$RUNNER_TEMP/dell7455-geni-test"
+
+      - name: Check disk before Resolve defconfig, fetch components & IPSW members, assemble tree
+        run: |
+          df -h "$GITHUB_WORKSPACE"
+          sysctl -n hw.memsize
 
       - name: Resolve defconfig, fetch components & IPSW members, assemble tree
         working-directory: UniXNU
@@ -176,6 +186,11 @@ jobs:
           restore-keys: |
             latitude-xnu-v2-6f346bb4-
 
+      - name: Check disk before Build the Latitude USB System and Data kernel
+        run: |
+          df -h "$GITHUB_WORKSPACE"
+          sysctl -n hw.memsize
+
       - name: Build the Latitude USB System and Data kernel
         working-directory: UniXNU
         run: |
@@ -207,6 +222,11 @@ jobs:
           p.write_text(s)
           PYFIX
           ./unixnu build kernel --skip-prelink
+
+      - name: Check disk before Prelink the macOS kernel and extensions
+        run: |
+          df -h "$GITHUB_WORKSPACE"
+          sysctl -n hw.memsize
 
       - name: Prelink the macOS kernel and extensions
         id: prelink
