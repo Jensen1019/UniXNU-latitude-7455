@@ -160,6 +160,7 @@ procedure = [
     "Deploy the latitude-7455-usb-root-esp artifact to a FAT32 ESP on an external USB disk, boot it, and verify APFS mounts through the USB block path."
 ]
 findings = [
+    "2026-12-30: YogaBootLog.cpp adds independent XR10 frame transfer timing snapshots to the existing USB boot log. USB storage transport and root layout remain unchanged. Hardware validation pending.",
     "2026-12-28: The wired reader excludes USB-A and uses the caller-supplied secondary DMA arena. No storage controller or disk changes. Hardware: NOT RUN for this change.",
     "2026-12-28: Separate xHCI child address helper only. Existing root addressing and bulk paths unchanged. The input entry excludes the USB-A root and front CDC port. No disk changes. Hardware: NOT RUN for this change.",
     "2026-12-28: The USB storage sampler queries existing IOKit services at three report points. No changes to root transport startup, DMA or disk layout. Hardware: NOT RUN.",
