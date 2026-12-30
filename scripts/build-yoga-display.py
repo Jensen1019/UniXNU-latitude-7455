@@ -68,6 +68,22 @@ body = once(body, 'attached=display->attach(self);', """
 # Restrict the inferred plane layout to the observed full-screen surface.
 marker = 'static inline bool nativeScanoutFormat(uint32_t format,uint32_t planes) {return nativeBgra(format,planes) || nativeHalf(format,planes);}'
 body = once(body, marker, r"""
+// Single owner for each transfer, atomic totals for the USB snapshot worker.
+// Use raw counter ticks so the reader need not assume a board timebase.
+static unsigned long long dellXrDone, dellXrTicks, dellXrFailed;
+static inline unsigned long long dellXrNow() {
+    unsigned long long t;
+    __asm__ volatile("isb; mrs %0, cntvct_el0" : "=r"(t) :: "memory");
+    return t;
+}
+extern "C" void dell_xr_snapshot(unsigned long long *);
+extern "C" void dell_xr_snapshot(unsigned long long *v) {
+    v[0]=dellXrNow();
+    __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(v[1]));
+    v[2]=__atomic_load_n(&dellXrDone,__ATOMIC_ACQUIRE);
+    v[3]=__atomic_load_n(&dellXrTicks,__ATOMIC_RELAXED);
+    v[4]=__atomic_load_n(&dellXrFailed,__ATOMIC_RELAXED);
+}
 static inline bool dellTwoPlane(uint32_t f,uint32_t n) {
     return f==0x62336138u && n==2;
 }
@@ -104,15 +120,19 @@ body = once(body, 'if(!gpuBypass && native_legacy_gpu_offer(this,memory,sourceSt
             'if(!dellTwoPlane(format,planes) && !gpuBypass && native_legacy_gpu_offer(this,memory,sourceStride,')
 branch = '        if(half) {\n            if(!native_legacy_prepare_scanout()) {OSSafeReleaseNULL(source);native_legacy_transfer_observed(kIOReturnNotReady,request,0);return;}'
 body = once(body, branch, r"""        if(dellTwoPlane(format,planes)) {
+            const auto xrBegin=dellXrNow();
             if(!native_legacy_prepare_scanout() || !bootMapping || !source ||
                !dellPresent(reinterpret_cast<void *>(bootMapping->getVirtualAddress()),bootMapping->getLength(),
                             video.v_rowBytes,reinterpret_cast<const void *>(source->getVirtualAddress()),
                             source->getLength(),sourceStride,width,height)) {
+                __atomic_fetch_add(&dellXrFailed,1ULL,__ATOMIC_RELAXED);
                 OSSafeReleaseNULL(source);
                 native_legacy_transfer_observed(kIOReturnBadArgument,request,0);
                 return;
             }
             __asm__ volatile("dsb sy" ::: "memory");
+            __atomic_fetch_add(&dellXrTicks,dellXrNow()-xrBegin,__ATOMIC_RELAXED);
+            __atomic_fetch_add(&dellXrDone,1ULL,__ATOMIC_RELEASE);
             shadowValid=false;
             OSSafeReleaseNULL(source);
             transferred=true;

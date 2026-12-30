@@ -124,6 +124,7 @@ procedure = [
     "Confirm console text renders through the GOP extent at the first boot."
 ]
 findings = [
+    "Owner test on Latitude 7455, build 22 with the older paired GPU addon and TrustCache: multilingual Setup Assistant updates slowly. No measured refresh rate. Add counters for the XR10 CPU path including prepare and drain; new instrumentation untested on hardware.",
     "2026-12-28: Integrate NativeGOPPresenter initialization and separate provider attachment. Preserve legacy CPU fallback. Hardware: NOT RUN.",
     "Local Latitude 7455 owner evidence, 2026-12-25: macOS welcome animation rendered, but sluggish and intermittent corruption reported. Log snapshot 103, CRC verified, framebuffer 2560x1596 stride 10240; after WindowServer opens: 6 clients, offers=0 copies=0 vsync=0 validated=0. Actual rendering and refresh path remain unverified.",
     "Synced scripts/build-yoga-display.py from ccmd16/UniXNU-yoga-slim7x 2ad5ffd9a88fc9cc5e6eb3a124ef29a65edeb5f5 (08ca574 and ff7aa8e): NativeLegacyDisplay accepts 2-plane b3a8 XR10 swaps, derives the plane-0 stride and converts plane 0 to BGRA8888 for the GOP scanout. On the Yoga baseline this kept WindowServer alive and submitting swaps. The patch targets match GopFramebuffer 632d260efe314b07a481d260367b4d4984a2c4b2, which this repository pins too. Hardware: NOT RUN on Latitude 7455 (panel 2560x1600 against 2944x1840 on the Yoga).",
@@ -429,6 +430,7 @@ procedure = [
     "Ask every hardware tester to attach: a photo of the first console frame, EFI/UniXNU/yoga-boot.log and the kernel-boot-log.bin from the data volume."
 ]
 findings = [
+    "Owner kernel-boot-log(4).bin snapshot 828: console ends near 66.54 log seconds; independent writer continues to tick 84. Start writer checkpoints at tick 20 and sample cumulative XR10 timings without console output or GPU MMIO. Hardware validation pending.",
     "The CDC console switch (yoga-usb-cdc=1, yoga-early-usb-debug=1) is a Yoga-mechanism that writes through the same DWC3 controller present on this board and is expected to transfer.",
     "All inherited identifiers (yoga-gpu chosen node, yoga-* boot arguments) are SoC-generic names kept for patch compatibility; they do not describe Lenovo-specific behavior."
 ]

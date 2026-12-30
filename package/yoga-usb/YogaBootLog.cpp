@@ -8,6 +8,7 @@
 
 extern "C" void yoga_bootlog_putc(char);
 extern "C" unsigned yoga_paced_opens(void);
+extern "C" void dell_xr_snapshot(unsigned long long *) __attribute__((weak));
 static void storeByte(uint64_t index, char value);
 
 namespace {
@@ -150,7 +151,7 @@ void checkpoint(uint64_t tick, unsigned failures, uint64_t elapsed)
 {
     // Single reservation. A console producer can interrupt this writer
     // without splitting a heartbeat or disturbing the console timestamp.
-    char line[320];
+    char line[512];
     unsigned used = 0;
     auto literal = [&](const char *s) { while (*s && used < sizeof(line)) line[used++] = *s++; };
     auto decimal = [&](uint64_t v) {
@@ -172,6 +173,17 @@ void checkpoint(uint64_t tick, unsigned failures, uint64_t elapsed)
     const uint64_t fatal = __atomic_load_n(&criticalState, __ATOMIC_ACQUIRE);
     literal(" critical_pid="); decimal(fatal >> 8);
     literal(" critical_stage="); decimal(fatal & 255);
+    if (dell_xr_snapshot) {
+        unsigned long long xr[5] = {};
+        dell_xr_snapshot(xr);
+        literal(" xr_now="); decimal(xr[0]);
+        literal(" xr_hz="); decimal(xr[1]);
+        literal(" xr_done="); decimal(xr[2]);
+        literal(" xr_ticks="); decimal(xr[3]);
+        literal(" xr_fail="); decimal(xr[4]);
+    } else {
+        literal(" xr_unavailable=1");
+    }
     literal("\n");
     const uint64_t pos = __atomic_fetch_add(&total, used, __ATOMIC_RELAXED);
     for (unsigned i = 0; i < used; ++i) storeByte(pos + i, line[i]);
@@ -185,7 +197,7 @@ void worker(void *, wait_result_t)
         // Keep two-second coverage through the first two slow reports.
         if (tick <= 112 || tick % 4 == 0) {
             writerStage(tick, 1);
-            if (tick >= 60) checkpoint(tick, failures, elapsed);
+            if (tick >= 20) checkpoint(tick, failures, elapsed);
             const uint64_t start = xhci_now_us();
             writerStage(tick, 2);
             if (!save(false, nullptr, true) && tick >= 60) ++failures;
