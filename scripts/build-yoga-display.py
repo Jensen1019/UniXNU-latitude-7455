@@ -64,6 +64,63 @@ body = once(body, 'attached=display->attach(self);', """
             OSObject *uuid=self->getProperty("IOMFBUUID");
             if(uuid)display->setProperty("IOMFBUUID",uuid);
             attached=display->attach(self);""")
+# Dell 7455, 26C5035r. See ccmd16/UniXNU-yoga-slim7x XR10 plane-0 handling.
+# Restrict the inferred plane layout to the observed full-screen surface.
+marker = 'static inline bool nativeScanoutFormat(uint32_t format,uint32_t planes) {return nativeBgra(format,planes) || nativeHalf(format,planes);}'
+body = once(body, marker, r"""
+static inline bool dellTwoPlane(uint32_t f,uint32_t n) {
+    return f==0x62336138u && n==2;
+}
+static inline bool nativeScanoutFormat(uint32_t format,uint32_t planes) {
+    return nativeBgra(format,planes) || nativeHalf(format,planes) || dellTwoPlane(format,planes);
+}
+static uint64_t dellPitch(uint32_t f,uint32_t n,uint64_t w,uint64_t h,uint64_t raw,uint64_t alloc) {
+    if(!dellTwoPlane(f,n))return raw;
+    if(w!=2560 || h!=1596 || alloc!=20430848 || (raw!=2560 && raw!=10240))return 0;
+    return 10240;
+}
+static bool dellPresent(void *dest,uint64_t capacity,uint64_t pitch,const void *src,uint64_t size,
+                        uint64_t step,uint32_t w,uint32_t h) {
+    if(!dest || !src || w!=2560 || h!=1596 || pitch!=10240 || step!=10240 ||
+       size<step*h || capacity<pitch*h ||
+       (reinterpret_cast<uintptr_t>(dest)&3) || (reinterpret_cast<uintptr_t>(src)&3))return false;
+    const auto *pixels=static_cast<const uint32_t *>(src);
+    auto *screen=static_cast<volatile uint32_t *>(dest);
+    for(uint32_t i=0;i<w*h;++i) {
+        uint32_t v=pixels[i];
+        screen[i]=0xff000000u | ((v>>6)&0xff0000u) | ((v>>4)&0xff00u) | ((v>>2)&0xffu);
+    }
+    return true;
+}
+""")
+pitch_expr = ('dellPitch(native_legacy_surface_format(surface),native_legacy_surface_planes(surface),'
+              'native_legacy_surface_width(surface),native_legacy_surface_height(surface),'
+              'native_legacy_surface_stride(surface),native_legacy_surface_allocation(surface))')
+body = once(body, 'native_legacy_surface_bounds(width,height,native_legacy_surface_stride(surface),',
+            'native_legacy_surface_bounds(width,height,' + pitch_expr + ',')
+body = once(body, '        uint64_t sourceStride=native_legacy_surface_stride(surface);',
+            '        uint64_t sourceStride=' + pitch_expr + ';')
+body = once(body, 'if(!gpuBypass && native_legacy_gpu_offer(this,memory,sourceStride,',
+            'if(!dellTwoPlane(format,planes) && !gpuBypass && native_legacy_gpu_offer(this,memory,sourceStride,')
+branch = '        if(half) {\n            if(!native_legacy_prepare_scanout()) {OSSafeReleaseNULL(source);native_legacy_transfer_observed(kIOReturnNotReady,request,0);return;}'
+body = once(body, branch, r"""        if(dellTwoPlane(format,planes)) {
+            if(!native_legacy_prepare_scanout() || !bootMapping || !source ||
+               !dellPresent(reinterpret_cast<void *>(bootMapping->getVirtualAddress()),bootMapping->getLength(),
+                            video.v_rowBytes,reinterpret_cast<const void *>(source->getVirtualAddress()),
+                            source->getLength(),sourceStride,width,height)) {
+                OSSafeReleaseNULL(source);
+                native_legacy_transfer_observed(kIOReturnBadArgument,request,0);
+                return;
+            }
+            __asm__ volatile("dsb sy" ::: "memory");
+            shadowValid=false;
+            OSSafeReleaseNULL(source);
+            transferred=true;
+            native_legacy_transfer_observed(kIOReturnSuccess,request,length);
+            finishTransfer(request,false,mach_absolute_time());
+            return;
+        }
+""" + branch)
 staged.write_text(body)
 script = once(driver.read_text(), 'from kernel_target import',
               f'sys.path.insert(0, {str(driver.parent)!r})\nfrom kernel_target import')
