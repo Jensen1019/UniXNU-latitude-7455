@@ -29,6 +29,7 @@ procedure = [
     "Let .github/workflows/stage1-kernel.yml build the full Stage 1 USB root ESP on every push to main."
 ]
 findings = [
+    "Stage 1 CI selects the GitHub-hosted xcode-27 ARM64 runner after macos-26 runner allocation failures in runs 20 and 21. Build and hardware validation remain pending.",
     "Release flow: stage1-kernel.yml also runs on v* tags (contents: write) and publishes a pre-release with the ESP zip, SHA256SUMS, prelinked kernel, prelink report and a logs tarball, so contributors can download without a GitHub login.",
     "CI: the NativeMetal GPU addon stage now runs with continue-on-error, so a failure of that optional stage no longer blocks the ESP; the run summary records its outcome (stage1-kernel.yml, run 49690796962).",
     "CI cache fix: the XNU-object cache saved by a successful run was incomplete (missing build/xnu/ios-obj/.../iokit/DEVELOPMENT) while its .cache/xnu-work marker told the builder to skip the bootstrap pass, failing the ArmDTPlatform component build; bumped the cache key to latitude-xnu-v2 to force one clean rebuild (run 49676135555 diagnosis).",
