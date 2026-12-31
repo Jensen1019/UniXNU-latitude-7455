@@ -5,6 +5,15 @@
 extern "C" unsigned yoga_paced_opens(void) { return 23; }
 #include "YogaBootLog.cpp"
 
+// Host tests do not link the display driver.
+extern "C" void dell_xr_snapshot(unsigned long long *v) {
+    v[0] = 48000000;
+    v[1] = 24000000;
+    v[2] = 17;
+    v[3] = 123456;
+    v[4] = 2;
+}
+
 static unsigned displayReports, powerReports, pulses;
 extern "C" {
 void yoga_display_report() { ++displayReports; }

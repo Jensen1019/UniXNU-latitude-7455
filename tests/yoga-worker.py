@@ -37,6 +37,7 @@ with tempfile.TemporaryDirectory() as temp:
     data[515 * 4096] ^= 1
     seq, panic, text = read_log(data)
     assert (seq, panic) == (145, 0)
+    assert b" xr_now=48000000 xr_hz=24000000 xr_done=17 xr_ticks=123456 xr_fail=2" in text
     assert b"Yoga writer: tick=94 report=46 phase=11" in text
     assert b"Yoga writer: tick=240 report=46 phase=11 aks_paced=23 missed=0 prev_save_us=0" in text
     for tick, stage in [(90,0), (94,1), (112,2), (240,3)]:

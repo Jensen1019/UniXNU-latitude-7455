@@ -431,6 +431,7 @@ procedure = [
     "Ask every hardware tester to attach: a photo of the first console frame, EFI/UniXNU/yoga-boot.log and the kernel-boot-log.bin from the data volume."
 ]
 findings = [
+    "Run 25 failed to link dell_xr_snapshot in the macOS worker test. Provide a host-only mock and check all five XR10 log fields. Hardware timing remains unverified.",
     "Owner kernel-boot-log(4).bin snapshot 828: console ends near 66.54 log seconds; independent writer continues to tick 84. Start writer checkpoints at tick 20 and sample cumulative XR10 timings without console output or GPU MMIO. Hardware validation pending.",
     "The CDC console switch (yoga-usb-cdc=1, yoga-early-usb-debug=1) is a Yoga-mechanism that writes through the same DWC3 controller present on this board and is expected to transfer.",
     "All inherited identifiers (yoga-gpu chosen node, yoga-* boot arguments) are SoC-generic names kept for patch compatibility; they do not describe Lenovo-specific behavior."
